@@ -2,6 +2,7 @@
 
 A launcher revival for old ROBLOX that is built from scratch and currently under development.
 
+**ReBlox is not affiliated or endorsed by Roblox Corporation**
 ## Introduction
 
 ReBlox is a offline launcher revival of ROBLOX, with its purpose is to support clients such as 2016E, 2014L, 2019M, etc. This project contains C# (ReBloxLauncher) and JS code (RobloxAssetFixer).
