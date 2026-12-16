@@ -411,7 +411,7 @@ namespace ReBloxLauncher
                                                 }
 
                                             }
-                                            else if (buffer[4] == 0x46 && buffer[5] == 0x43 && buffer[6] == 0x46 && buffer[6] == 0x42)
+                                            else if (buffer[4] == 0x46 && buffer[5] == 0x43 && buffer[6] == 0x46 && buffer[7] == 0x42)
                                             {
                                                 byte[] newarray = new byte[buffer.Length - 8];
                                                 Buffer.BlockCopy(buffer, 8, newarray, 0, newarray.Length);
@@ -444,17 +444,20 @@ namespace ReBloxLauncher
                                             }
                                             else
                                             {
-                                                Console.WriteLine("<INFO> Invalid/garbage data sent from " + (client.Client.RemoteEndPoint as IPEndPoint).Address + ", banning IP for 10 seconds");
-                                                Thread thread2 = new Thread(() =>
+                                                if (client.Connected)
                                                 {
-                                                    IPAddress bannedIP = (client.Client.RemoteEndPoint as IPEndPoint).Address;
-                                                    bannedIPs.Add(bannedIP);
-                                                    Thread.Sleep(10000);
-                                                    bannedIPs.Remove(bannedIP);
-                                                });
-                                                thread2.IsBackground = true;
-                                                thread2.TrySetApartmentState(ApartmentState.STA);
-                                                thread2.Start();
+                                                    Console.WriteLine("<INFO> Invalid/garbage data sent from " + (client.Client.RemoteEndPoint as IPEndPoint).Address + ", banning IP for 10 seconds");
+                                                    Thread thread2 = new Thread(() =>
+                                                    {
+                                                        IPAddress bannedIP = (client.Client.RemoteEndPoint as IPEndPoint).Address;
+                                                        bannedIPs.Add(bannedIP);
+                                                        Thread.Sleep(10000);
+                                                        bannedIPs.Remove(bannedIP);
+                                                    });
+                                                    thread2.IsBackground = true;
+                                                    thread2.TrySetApartmentState(ApartmentState.STA);
+                                                    thread2.Start();
+                                                }
                                             }
                                         }
                                         catch (Exception e)
