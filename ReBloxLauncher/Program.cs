@@ -37,7 +37,7 @@ namespace ReBloxLauncher
                 DirectoryInfo di = new DirectoryInfo(Path.GetDirectoryName(Application.ExecutablePath) + @"\logs");
                 if (di.Attributes.HasFlag(FileAttributes.ReadOnly))
                 {
-                    MessageBox.Show("It appears that the logs folder is read-only! Please check your drive and/or logs folder to ensure that it's writable.", "ReBlox", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("It appears that the logs folder is read-only! Please check your drive and/or logs folder to ensure that it's writable.", "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
                 else
                 {
@@ -106,9 +106,9 @@ namespace ReBloxLauncher
                     if (success)
                     {
                         Console.SetOut(writer);
-                        Console.WriteLine("ReBlox Launcher Log (" + DateTime.Now.ToString("D") + ")\r\n");
+                        Console.WriteLine("ReLive Launcher Log (" + DateTime.Now.ToString("D") + ")\r\n");
                         TelemetryHandler.LogText(0, "Logging has started!", "Logging");
-                        TelemetryHandler.LogText(0, "ReBlox Version: " + Properties.Settings.Default.version, "Logging");
+                        TelemetryHandler.LogText(0, "ReLive Version: " + Properties.Settings.Default.version, "Logging");
                     }
                 }
             }

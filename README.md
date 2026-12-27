@@ -1,11 +1,11 @@
-# <div align="center"><img src="https://raw.githubusercontent.com/herobrinecat/ReBloxLauncher/refs/heads/master/ReBloxIcon.png" alt="A logo of ReBlox" width="75" height="75"><h3>ReBlox</h3></div>
+# <div align="center"><img src="https://raw.githubusercontent.com/herobrinecat/ReBloxLauncher/refs/heads/master/ReBloxIcon.png" alt="A logo of ReLive" width="75" height="75"><h3>ReLive</h3></div>
 
 A launcher revival for old ROBLOX that is built from scratch and currently under development.
 
-**ReBlox is not affiliated or endorsed by Roblox Corporation**
+**ReLive is not affiliated or endorsed by Roblox Corporation**
 ## Introduction
 
-ReBlox is a offline launcher revival of ROBLOX, with its purpose is to support clients such as 2016E, 2014L, 2019M, etc. This project contains C# (ReBloxLauncher) and JS code (RobloxAssetFixer).
+ReLive is a offline launcher revival of ROBLOX, with its purpose is to support clients such as 2016E, 2014L, 2019M, etc. This project contains C# (ReBloxLauncher) and JS code (RobloxAssetFixer).
 
 ## Building
 

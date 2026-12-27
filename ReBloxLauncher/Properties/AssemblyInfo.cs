@@ -5,11 +5,11 @@ using System.Runtime.InteropServices;
 // General Information about an assembly is controlled through the following
 // set of attributes. Change these attribute values to modify the information
 // associated with an assembly.
-[assembly: AssemblyTitle("ReBlox Launcher")]
-[assembly: AssemblyDescription("A old ROBLOX launcher that's built from scratch.")]
+[assembly: AssemblyTitle("ReLive Launcher")]
+[assembly: AssemblyDescription("The old ROBLOX launcher that's built from scratch.")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("")]
-[assembly: AssemblyProduct("ReBlox Launcher")]
+[assembly: AssemblyProduct("ReLive Launcher")]
 [assembly: AssemblyCopyright("Copyright © 2026")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]

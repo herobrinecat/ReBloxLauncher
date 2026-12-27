@@ -7,7 +7,7 @@
     <ProjectGuid>{76C74999-3C9F-4B62-9522-EEA675CAD72B}</ProjectGuid>
     <OutputType>WinExe</OutputType>
     <RootNamespace>ReBloxLauncher</RootNamespace>
-    <AssemblyName>ReBloxLauncher</AssemblyName>
+    <AssemblyName>ReLiveLauncher</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <LangVersion>8</LangVersion>
     <FileAlignment>512</FileAlignment>
@@ -17,9 +17,6 @@
   </PropertyGroup>
   <PropertyGroup>
     <ApplicationIcon>rebloxicon.ico</ApplicationIcon>
-  </PropertyGroup>
-  <PropertyGroup>
-    <SignAssembly>false</SignAssembly>
   </PropertyGroup>
   <PropertyGroup>
     <ApplicationManifest>Properties\app.manifest</ApplicationManifest>
@@ -56,6 +53,7 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Management" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="Microsoft.CSharp" />
@@ -112,6 +110,9 @@
     <Compile Include="SplashScreen.Designer.cs">
       <DependentUpon>SplashScreen.cs</DependentUpon>
     </Compile>
+    <Compile Include="TabControlExtra.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="TelemetryConfirm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -162,6 +163,7 @@
       <DependentUpon>Settings.settings</DependentUpon>
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
     </Compile>
+    <None Include="rebloxstrongname.pfx" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
@@ -169,6 +171,7 @@
   <ItemGroup>
     <Content Include="rebloxicon.ico" />
     <Content Include="Resources\headshot.png" />
+    <None Include="Resources\snowflake.png" />
     <None Include="Resources\girlselected.png" />
     <None Include="Resources\boyselected.png" />
     <None Include="Resources\boynotselected.png" />

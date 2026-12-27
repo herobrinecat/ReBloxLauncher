@@ -14,11 +14,83 @@ const readline = require("readline")
 const path = require("path")
 const jwt = require("jsonwebtoken");
 const os = require("os")
+const { Socket } = require("net")
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+const launcherSecret = Buffer.from(process.env.REBLOX_COM_SECRET || "", "base64")
+
+class LauncherSocket extends Socket {
+    constructor() {
+        super()
+        this._authed = false
+        this._failed = false
+        this._queue = []
+        this.on("error", (err) => {
+            if (verbose == true)
+                console.log("\x1b[33m%s\x1b[0m", "<WARN> There's an isuse while trying to contact the launcher: " + err.message)
+        })
+    }
+
+    connect(options, cb) {
+        super.connect(options, () => this._handshake(cb))
+        this.write = LauncherSocket.prototype.write
+        return this
+    }
+
+    _handshake(cb) {
+        if (launcherSecret.length == 0) {
+            console.log("\x1b[33m%s\x1b[0m", "<WARN> REBLOX_COM_SECRET is not set, the launcher will refuse this connection. Start the server from the launcher to ensure that your requests are successful!")
+        }
+        let timer = null
+
+        const fail = (why) => {
+            if (this._authed || this._failed) return
+            this._failed = true
+            clearTimeout(timer)
+            this.removeListener("readable", onReadable)
+            this._queue = []
+            console.log("\x1b[31m%s\x1b[0m", "<ERROR> Launcher authentication failed: " + why)
+            if (cb) cb()
+            this.destroy()
+            process.nextTick(() => this.emit("end"))
+        }
+
+        const onReadable = () => {
+            const nonce = this.read(32)
+            if (nonce === null) return
+            this.removeListener("readable", onReadable)
+            clearTimeout(timer)
+            if (nonce.length < 32) return fail("The launcher closed the connection during the handshake")
+
+            Socket.prototype.write.call(this, crypto.createHmac("sha256", launcherSecret).update(nonce).digest())
+            this._authed = true
+            if (cb) cb()
+            const queue = this._queue
+            this._queue = []
+            for (const [method, args] of queue)
+                Socket.prototype[method].apply(this, args)
+        }
+
+        timer = setTimeout(() => fail("no challenge received (is the launcher up to date?)"), 5000)
+        this.on("readable", onReadable)
+    }
+
+    write(...args) {
+        if (this._failed) return false
+        if (!this._authed) { this._queue.push(["write", args]); return true }
+        return super.write(...args)
+    }
+
+    end(...args) {
+        if (this._failed) return this
+        if (!this._authed) { this._queue.push(["end", args]); return this }
+        return super.end(...args)
+    }
+}
 //Create express server
 const app = express();
+
 
 app.use(express.json({ limit: "500mb" }))
 app.use(express.urlencoded({ extended: true, limit: "500mb" }))
@@ -38,19 +110,20 @@ var enableFriendships = true //Enable Friendships (Friends) support in RBDF (201
 var enableOwnedAssets = true //Enable owned assets support in RBDF
 var enableDataPersistence = true //Enable Data Persistence support in RBDF (Separate from DataStore)
 var AllowGetCurrentUser = false //Sends the GetCurrentUser with the User ID instead of null
-var RBDFpath = "./default.rbdf" //A path to the ReBlox Datastore File
+var RBDFpath = "./default.rbdf" //A path to the ReLive Datastore File
 var robux = 5000 //Total amount of ROBUX
 
 //Server variables
 var assetfolder = "./assets" //A directory path where the server will look if there's any assets to use locally
 var verbose = false //Gives out more info like what the server is doing
-var debuglevel = 1 // 1: Normal Verbose, 2: Extra Verbose
+var debuglevel = 2 // 1: Normal Verbose, 2: Extra Verbose
 var useAuth = false //ROBLOSECURITY is needed to be filled out to use this, can get other assets apart from Decals (can be set with -useAuth)
 var ROBLOSECURITY = "" //This is required to tell the difference between Decal and Image due to assetdelivery update (if useAuth is enabled) (can be set with -ROBLOSECURITY [please put this before -useAuth])
 var saveFile = false //Saves the file that's not part of the file assets to the saved folder
 var assetsFromServer = false //Makes the asset load from the server instead of emulating if joining (Asset packs for the server you're joining is no longer required!)
 var useNewSignatureFormat = true //Uses the rbxsig format when signing scripts
-var privateKey = "./../../private.pem" //A path to the private key for signing joinscripts/gameserver/etc.
+var privateKey = "./../../keys/private.pem" //A path to the private key for signing joinscripts/gameserver/etc.
+var private256Key = "./../../keys/privateRBXSIG2.pem" //A path to the private key for signing joinscripts/gameserver/etc in rbxsig2+.
 var publicKeyObj = null
 var useNewSignatureAssetFormat = true //replaces %ID% with --rbxassetid%ID%
 var cloth2021finished = false //A little hacky way to fix an issue in node.js
@@ -77,12 +150,25 @@ var renderAvatar = false //Allows a endpoint meant for setting headshot and full
 var clientVersion = "2021E"
 const nodePatched = zlib.constants.BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH !== undefined;
 var useOldToolbox = false //Switch between the old version of the toolbox and the new version (2014L<=)
+var rbxSigVersion = 1 //Change versions of rbxsig (2 and above uses 2048-bit version of the keys)
+var disableTCPAuth = false //Disables the new authentication system for the TCP server, reverting to the one used in 0.0.1330 and below.
+var launcher = false //Mark the server as launched from launcher
 
 if (filesystem.existsSync(privateKey)) {
     publicKeyObj = crypto.createPublicKey({
         key: filesystem.readFileSync(privateKey),
         format: "pem"
     })
+}
+
+function getUserIdfromROBLOSECURITY(extracttext) {
+    if (typeof (extracttext) != "string" || extracttext == "") return
+    extracttext = extracttext.replace("_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_", "")
+
+    if (jwt.verify(extracttext, secretKey)) {
+        var decoded = jwt.decode(extracttext)
+        return decoded["userid"]
+    }
 }
 
 function getByteFromDataType(datatype) {
@@ -310,7 +396,12 @@ process.argv.forEach((val) => {
         enableFriendships = false
     }
     else if (val.startsWith("-rbdf=")) {
-        RBDFpath = val.slice(6).slice(0, val.length - 6)
+        if (RBDFpath.endsWith(".rbdf") && filesystem.existsSync(path.dirname(decodeURIComponent(val.slice(6))))) {
+            RBDFpath = decodeURIComponent(val.slice(6))
+        }
+        else {
+            console.log("\x1b[31m%s\x1b[0m", "<ERROR> The path you're trying to set is invalid.")
+        }
     }
     else if (val == "-assetFromServer") {
         assetsFromServer = true
@@ -377,15 +468,27 @@ process.argv.forEach((val) => {
     else if (val.startsWith("-version=")) {
         clientVersion = val.slice(9)
     }
+    else if (val.startsWith("-rbxsigVersion=")) {
+        if (isNumeric(val.slice(15))) {
+            rbxSigVersion = parseInt(val.slice(15))
+        }
+    }
     else if (val == "--useOldToolbox") {
         useOldToolbox = true
+    }
+    else if (val == "--insecure") {
+        console.log("\x1b[33m%s\x1b[0m", "<WARN> You have ran the server with --insecure, TCP authentication will be disabled (in order to connect to 0.0.1335 and above, run the launcher with --disableTCPAuth). This is not recommended as security will suffer.")
+        disableTCPAuth = true
+    }
+    else if (val == "--launcher") {
+        launcher = true
     }
     else if (val == "--version" || val == "-v") {
         console.log("<INFO> RobloxAssetFixer version 0.0.1335 (node " + process.version + ", " + os.platform + ", " + process.arch + ")")
         process.exit(0)
     }
     else if (val == "--help" || val == "-h") {
-        console.log("\r\n<INFO> Usage for RobloxAssetFixer:\r\n\r\n--help (-h) - To show the command line usages of this server\r\n-ROBLOSECURITY=\"roblosecurity\" - Set your ROBLOSECURITY (required for useAuth)\r\n-useAuth - Set the asset retrieval to use Roblox's servers that requires auth\r\n-username= - Set your player's username\r\n-userid= - Set your player's userid\r\n-accountUnder13 - Mark your account <13\r\n-r15 - Set your avatar to be R15\r\n-ip= - Set an IP to the server if you're joining (required for -joining)\r\n-joining - Mark the server as joining and make several functions connect to the host's server instead of simulating it (-ip required)\r\n-disableDataStore - Disable saving/loading of data via DataStore with RBDF\n-disableBadges - Disable saving badges with RBDF\r\n-disableFollowing - Disable saving followers with RBDF\r\n-rbdf=\"path\" - A path to a ReBlox Datastore File\r\n-assetFromServer - Makes the asset link attempt to contact the local server you're joining, use Roblox's server as fallback (requires -ip and -joining)\r\n-disableNewSignature - use %DATA% instead of --rbxsig%DATA% (required for 2013M and older)\r\n-disableNewSignatureAsset - makes the format for script signing %ID% instead of --rbxassetid%ID%\r\n-disableOwnedAssets - Disables saving owned assets with RBDF\r\n-robux=amount - Set the amount of ROBUX you have.\r\n--disableTCP - Disables communication between the server and the launcher.\r\n-disableDataPersistence - Disables saving/loading data via Data Persistence with RBDF\r\n--allowUploadingFiles - Allows the server to update or create files in the uploads folder\r\n--verbose - Give more information about what's happening, helpful when troubleshooting!\r\n-version=clientversionhere - Use the client version to check on asset packs if it's compatible\r\n--syncAssetPacksfromLauncher - Syncs up asset packs from the launcher to use as retrieving assets (ReBlox 0.0.1330+)")
+        console.log("\r\n<INFO> Usage for RobloxAssetFixer:\r\n\r\n--help (-h) - To show the command line usages of this server\r\n-ROBLOSECURITY=\"roblosecurity\" - Set your ROBLOSECURITY (required for useAuth)\r\n-useAuth - Set the asset retrieval to use Roblox's servers that requires auth\r\n-username= - Set your player's username\r\n-userid= - Set your player's userid\r\n-accountUnder13 - Mark your account <13\r\n-r15 - Set your avatar to be R15\r\n-ip= - Set an IP to the server if you're joining (required for -joining)\r\n-joining - Mark the server as joining and make several functions connect to the host's server instead of simulating it (-ip required)\r\n-disableDataStore - Disable saving/loading of data via DataStore with RBDF\n-disableBadges - Disable saving badges with RBDF\r\n-disableFollowing - Disable saving followers with RBDF\r\n-rbdf=\"path\" - A path to a ReLive Datastore File\r\n-assetFromServer - Makes the asset link attempt to contact the local server you're joining, use Roblox's server as fallback (requires -ip and -joining)\r\n-disableNewSignature - use %DATA% instead of --rbxsig%DATA% (required for 2013M and older)\r\n-disableNewSignatureAsset - makes the format for script signing %ID% instead of --rbxassetid%ID%\r\n-disableOwnedAssets - Disables saving owned assets with RBDF\r\n-robux=amount - Set the amount of ROBUX you have.\r\n--disableTCP - Disables communication between the server and the launcher.\r\n-disableDataPersistence - Disables saving/loading data via Data Persistence with RBDF\r\n--allowUploadingFiles - Allows the server to update or create files in the uploads folder\r\n--verbose - Give more information about what's happening, helpful when troubleshooting!\r\n-version=clientversionhere - Use the client version to check on asset packs if it's compatible\r\n--syncAssetPacksfromLauncher - Syncs up asset packs from the launcher to use as retrieving assets (ReBlox 0.0.1330+)")
         process.exit(0)
     }
 })
@@ -413,6 +516,10 @@ console.log("<INFO> Avatar Type: " + ((avatarR15) ? "R15" : "R6"))
 if (proxyUrl != "") console.log("<INFO> Proxy URL: " + proxyUrl)
 if (checkROBLOSECURITY == false) console.log("<INFO> Using Auth: " + useAuth.toString())
 if (joining && ip != "") console.log("<INFO> Server IP: " + ip)
+if (verbose == true && debuglevel == 2) {
+    console.log("<DEBUG> rbxsig Version: " + rbxSigVersion);
+    console.log("<DEBUG> RBDF path: " + RBDFpath)
+}
 if (getAssetViaTCP) getListOfAssetPacks()
 
 function removeItemOnce(arr, value) {
@@ -429,7 +536,7 @@ function gzipChecker(data) {
             zlib.gunzipSync(data)
             return true
         }
-        catch {
+        catch (e) {
             return false
         }
     }
@@ -454,9 +561,14 @@ function convertDateRangeToInt(dateRange) {
 function getListOfAssetPacks() {
     if (allowTCPLauncher) {
         if (getAssetViaTCP == false) return
-        const { Socket } = require("net")
 
-        const client = new Socket()
+        var client
+        if (disableTCPAuth == true) {
+            client = new Socket()
+        }
+        else {
+            client = new LauncherSocket()
+        }
 
         var options = {
             host: "127.0.0.1",
@@ -594,9 +706,13 @@ function getROBLOSECURITYfromLauncher(times) {
     if (allowTCPLauncher) {
         if (checkROBLOSECURITY == true && isInternetAvailable == true && isRobloxAvailable == true) {
             if (times < 6) {
-                const { Socket } = require("net")
-
-                const client = new Socket()
+                var client
+                if (disableTCPAuth == true) {
+                    client = new Socket()
+                }
+                else {
+                    client = new LauncherSocket()
+                }
 
                 var options = {
                     host: "127.0.0.1",
@@ -628,8 +744,8 @@ function getROBLOSECURITYfromLauncher(times) {
                         else {
                             rawText = Buffer.concat(data).toString("utf-8")
                         }
-                        if (roblosecurityfromlauncher != undefined && Buffer.from(roblosecurityfromlauncher, "base64").toString("utf8").startsWith("_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|")) {
-                            ROBLOSECURITY = Buffer.from(roblosecurityfromlauncher, "base64").toString("utf8")
+                        if (roblosecurityfromlauncher != undefined && Buffer.from(roblosecurityfromlauncher).toString("utf8").startsWith("_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|")) {
+                            ROBLOSECURITY = Buffer.from(roblosecurityfromlauncher).toString("utf8")
                             if (verbose) console.log("\x1b[34m%s\x1b[0m", "<INFO> Successfully synced ROBLOSECURITY with the launcher! Turning on useAuth...");
                             useAuth = true
                             if (debuglevel == 2 && verbose == true) {
@@ -672,9 +788,13 @@ async function generateJoinScript(isTeleport) {
             var oldjoinscript = filesystem.readFileSync("./joinscript.txt")
             try {
                 var joinjson = JSON.parse(oldjoinscript);
-                const { Socket } = require("net")
-
-                const client = new Socket()
+                var client
+                if (disableTCPAuth == true) {
+                    client = new Socket()
+                }
+                else {
+                    client = new LauncherSocket()
+                }
 
                 var options = {
                     host: "127.0.0.1",
@@ -716,7 +836,7 @@ async function generateJoinScript(isTeleport) {
                     console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending data to the launcher to generate the new joinscript...")
                 }
 
-                client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from("JSG\n" + joinjson["MachineAddress"] + "\n" + joinjson["ServerPort"] + "\n" + joinjson["UserId"] + "\n" + joinjson["UserName"] + "\n" + joinjson["PlaceId"] + "\n" + joinjson["MembershipType"] + "\n" + isTeleport + "\n" + (joinjson["CharacterAppearance"].includes("assetgame.reblox.zip") == false ? "true" : "false"), "utf8")]))
+                client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from("JSG\n" + joinjson["MachineAddress"] + "\n" + joinjson["ServerPort"] + "\n" + joinjson["UserId"] + "\n" + joinjson["UserName"] + "\n" + joinjson["PlaceId"] + "\n" + joinjson["MembershipType"] + "\n" + isTeleport + "\n" + (joinjson["CharacterAppearance"].includes("assetgame.reblox.zip") == false ? "true" : "false") + "\n" + rbxSigVersion, "utf8")]))
                 if (debuglevel == 2 && verbose == true) {
                     console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Ending writable stream to the server")
                 }
@@ -732,9 +852,13 @@ async function generateJoinScript(isTeleport) {
         }
         else {
             try {
-                const { Socket } = require("net")
-
-                const client = new Socket()
+                var client
+                if (disableTCPAuth == true) {
+                    client = new Socket()
+                }
+                else {
+                    client = new LauncherSocket()
+                }
 
                 var options = {
                     host: "127.0.0.1",
@@ -776,7 +900,7 @@ async function generateJoinScript(isTeleport) {
                     console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending data to the launcher to generate the new joinscript...")
                 }
 
-                client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from("JSG\n" + (joining ? ip : "127.0.0.1") + "\n" + 53640 + "\n" + userId + "\n" + username + "\n" + 1818 + "\nfalse", "utf8")]))
+                client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from("JSG\n" + (joining ? ip : "127.0.0.1") + "\n" + 53640 + "\n" + userId + "\n" + username + "\n" + 1818 + "\nfalse\n" + rbxSigVersion, "utf8")]))
                 if (debuglevel == 2 && verbose == true) {
                     console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Ending writable stream to the server")
                 }
@@ -977,14 +1101,14 @@ function getAsset(id, deflate, acceptEncoders, callback) {
                                             console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Content checked as decal, getting image ID... ")
                                         }
                                         const buffertext = data.toString()
-                                        const regex = new RegExp("<url>(.*)<\/url>")
+                                        const regex = new RegExp("<url>.*(\?id=)(\d+)(.*?)<\/url>")
                                         const match = regex.exec(buffertext)
 
                                         if (match != null && match.length > 0) {
                                             if (debuglevel == 2 && verbose == true) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Extracted image ID: " + match[1])
+                                                console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Extracted image ID: " + match[2])
                                             }
-                                            getAsset(match[1], deflate, acceptEncoders, function (data1) {
+                                            getAsset(match[2], deflate, acceptEncoders, function (data1) {
                                                 if (debuglevel == 2 && verbose == true) {
                                                     console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Received data from getAsset(), sending decal as image...")
                                                 }
@@ -1291,14 +1415,14 @@ function getAsset(id, deflate, acceptEncoders, callback) {
                                             console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Content checked as decal, getting image ID... ")
                                         }
                                         const buffertext = data.toString()
-                                        const regex = new RegExp("<url>(.*)<\/url>")
+                                        const regex = new RegExp("<url>.*(\?id=)(\d+)(.*?)<\/url>")
                                         const match = regex.exec(buffertext)
 
                                         if (match != null && match.length > 0) {
                                             if (debuglevel == 2 && verbose == true) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Extracted image ID: " + match[1])
+                                                console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Extracted image ID: " + match[2])
                                             }
-                                            getAsset(match[1], deflate, acceptEncoders, function (data1) {
+                                            getAsset(match[2], deflate, acceptEncoders, function (data1) {
                                                 if (debuglevel == 2 && verbose == true) {
                                                     console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Received data from getAsset(), sending decal as image...")
                                                 }
@@ -1389,7 +1513,11 @@ app.get("/games", (req, res) => {
     res.send("OK")
 })
 app.get("/favicon.ico", (req, res) => {
-    if (filesystem.existsSync("./favicon.ico")) res.status(200).send(filesystem.readFileSync("./favicon.ico")); else res.status(404).end();
+    if (filesystem.existsSync("./favicon.ico")) {
+        res.setHeader("Content-Type", "image/x-icon")
+        res.status(200).send(filesystem.readFileSync("./favicon.ico"))
+    }
+    else res.status(404).end();
 })
 
 function makeid(length) {
@@ -2247,11 +2375,11 @@ app.get("/Thumbs/GameIcon.ashx", (req, res) => {
         if (verbose) {
             console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetId + " from Roblox server/file (Image)")
         }
-        filesystem.readdirSync("./uploads").forEach(file => {
+        filesystem.readdirSync("./icons").forEach(file => {
             var splitted = file.split('.')
             if (splitted[0] == req.query.assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                 res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                res.status(200).send(filesystem.readFileSync("./uploads/" + file))
+                res.status(200).send(filesystem.readFileSync("./icons/" + file))
                 assetfound1 = true
                 return
             }
@@ -2281,10 +2409,23 @@ app.get("/Thumbs/GameIcon.ashx", (req, res) => {
                 }
             })
             if (assetfound == false) {
+                var assetId = req.query.assetId
+                if (filesystem.existsSync("./gametemplates.json")) {
+                    var jsondata = JSON.parse("{\"data\": [" + filesystem.readFileSync("./gametemplates.json", "utf8") + "]}")
+
+                    if (jsondata["data"].length > 0) {
+                        jsondata["data"].forEach((template) => {
+                            if (template["universe"]["rootPlaceId"] == assetId) {
+                                assetId = template["universe"]["id"]
+                                return
+                            }
+                        })
+                    }
+                }
                 var options1 = {
                     host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
                     port: 443,
-                    path: '/v1/assets?assetIds=' + req.query.assetId + '&returnPolicy=PlaceHolder&size=' + req.query.width + 'x' + req.query.height + '&format=png',
+                    path: '/v1/games/icons?universeIds=' + assetId + '&returnPolicy=PlaceHolder&size=' + req.query.width + 'x' + req.query.height + '&format=Png',
                     method: "GET"
                 }
                 var infoiresult = ""
@@ -2300,7 +2441,8 @@ app.get("/Thumbs/GameIcon.ashx", (req, res) => {
                             var options2 = {
                                 host: 'tr.rbxcdn.com',
                                 port: 443,
-                                path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
+                                path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21).length == 40 ? jsoninfo1["data"][0]["imageUrl"].toString().slice(21) + "/512/512/Image/Png/noFilter" : jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
+                                //weird...
                                 method: "GET",
                                 headers: {
                                     "User-Agent": "RobloxStudio/WinInet"
@@ -2308,7 +2450,6 @@ app.get("/Thumbs/GameIcon.ashx", (req, res) => {
 
                             }
                             https.get(options2, (res3) => {
-
                                 var data = [], output
                                 if (res3.headers["content-encoding"] == 'gzip') {
                                     if (verbose) {
@@ -2359,225 +2500,239 @@ app.get("/Thumbs/GameIcon.ashx", (req, res) => {
 app.get("/Thumbs/Asset.ashx", (req, res) => {
     res.setHeader("cache-control", "no-cache")
     var assetfound = false
+    var assetfound2 = false
     var assetfound1 = false
-    if (isNumeric((((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID))) && (req.query.format == "png" || req.query.format == "jpeg" || req.query.format == "webp" || req.query.format == undefined)) {
+    var assetId = req.query.assetid || req.query.assetId || req.query.AssetID
+    if (isNumeric(assetId) && (req.query.format == "png" || req.query.format == "jpeg" || req.query.format == "webp" || req.query.format == undefined)) {
         if (verbose) {
-            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server/file (Image)")
+            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server/file (Image)")
         }
-        filesystem.readdirSync("./uploads").forEach(file => {
+        filesystem.readdirSync("./icons").forEach(file => {
             var splitted = file.split('.')
-            if (splitted[0] == ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID).toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+            if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                 res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                res.status(200).send(filesystem.readFileSync("./uploads/" + file))
-                assetfound1 = true
+                res.status(200).send(filesystem.readFileSync("./icons/" + file))
+                assetfound2 = true
                 return
             }
         })
 
-        if (assetfound1 == false) {
-            filesystem.readdirSync(assetfolder).forEach(file => {
+        if (assetfound2 == false) {
+            filesystem.readdirSync("./thumbs").forEach(file => {
                 var splitted = file.split('.')
-                if (splitted[0] == ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID).toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                     res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                    res.status(200).send(filesystem.readFileSync(assetfolder + "/" + file))
-                    assetfound = true
+                    res.status(200).send(filesystem.readFileSync("./thumbs/" + file))
+                    assetfound1 = true
                     return
                 }
             })
-            assetPackList.forEach((pathAsset) => {
-                if (assetfound == false) {
-                    filesystem.readdirSync(pathAsset).forEach(file => {
-                        var splitted = file.split('.')
-                        if (splitted[0] == ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID).toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                            res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                            res.status(200).send(filesystem.readFileSync(pathAsset + "/" + file))
-                            assetfound = true
-                            return
-                        }
-                    })
-                }
-            })
-            if (assetfound == false && isInternetAvailable) {
-                if (joining) {
-                    var options = {
-                        host: ip,
-                        port: 80,
-                        path: req.originalUrl,
-                        method: "GET"
+
+            if (assetfound1 == false) {
+                filesystem.readdirSync(assetfolder).forEach(file => {
+                    var splitted = file.split('.')
+                    if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                        res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
+                        res.status(200).send(filesystem.readFileSync(assetfolder + "/" + file))
+                        assetfound = true
+                        return
                     }
-
-                    http.get(options, (res1) => {
-                        var data = []
-
-                        res1.on("data", (chunk) => {
-                            data.push(chunk)
-                        })
-
-                        res1.on("end", () => {
-                            var buffer = Buffer.concat(data)
-                            if (res1.statusCode == 200) {
-                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from local server (Image)")
-                                res.status(res1.statusCode).send(buffer)
+                })
+                assetPackList.forEach((pathAsset) => {
+                    if (assetfound == false) {
+                        filesystem.readdirSync(pathAsset).forEach(file => {
+                            var splitted = file.split('.')
+                            if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                                res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
+                                res.status(200).send(filesystem.readFileSync(pathAsset + "/" + file))
+                                assetfound = true
+                                return
                             }
-                            else {
-                                var options1 = {
-                                    host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
-                                    port: 443,
-                                    path: '/v1/assets?assetIds=' + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + '&returnPolicy=PlaceHolder&size=700x700&format=' + (req.query.format != undefined ? req.query.format : "png"),
-                                    method: "GET"
+                        })
+                    }
+                })
+                if (assetfound == false && isInternetAvailable) {
+                    if (joining) {
+                        var options = {
+                            host: ip,
+                            port: 80,
+                            path: req.originalUrl,
+                            method: "GET"
+                        }
+
+                        http.get(options, (res1) => {
+                            var data = []
+
+                            res1.on("data", (chunk) => {
+                                data.push(chunk)
+                            })
+
+                            res1.on("end", () => {
+                                var buffer = Buffer.concat(data)
+                                if (res1.statusCode == 200) {
+                                    console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from local server (Image)")
+                                    res.status(res1.statusCode).send(buffer)
                                 }
-                                var infoiresult = ""
-                                https.get(options1, (res2) => {
-                                    res2.setEncoding("utf8")
-                                    res2.on("data", (chunk) => {
-                                        infoiresult += chunk
-                                    })
-                                    res2.on("end", () => {
-                                        if (infoiresult.trim().startsWith("{") || infoiresult.trim().startsWith("[")) {
-                                            var jsoninfo1 = JSON.parse(infoiresult)
-                                            if (jsoninfo1["data"] != undefined) {
-                                                var options2 = {
-                                                    host: 'tr.rbxcdn.com',
-                                                    port: 443,
-                                                    path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
-                                                    method: "GET",
-                                                    headers: {
-                                                        "User-Agent": "RobloxStudio/WinInet"
+                                else {
+                                    var options1 = {
+                                        host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
+                                        port: 443,
+                                        path: '/v1/assets?assetIds=' + assetId + '&returnPolicy=PlaceHolder&size=700x700&format=' + (req.query.format != undefined ? req.query.format : "png"),
+                                        method: "GET"
+                                    }
+                                    var infoiresult = ""
+                                    https.get(options1, (res2) => {
+                                        res2.setEncoding("utf8")
+                                        res2.on("data", (chunk) => {
+                                            infoiresult += chunk
+                                        })
+                                        res2.on("end", () => {
+                                            if (infoiresult.trim().startsWith("{") || infoiresult.trim().startsWith("[")) {
+                                                var jsoninfo1 = JSON.parse(infoiresult)
+                                                if (jsoninfo1["data"] != undefined) {
+                                                    var options2 = {
+                                                        host: 'tr.rbxcdn.com',
+                                                        port: 443,
+                                                        path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
+                                                        method: "GET",
+                                                        headers: {
+                                                            "User-Agent": "RobloxStudio/WinInet"
+                                                        }
                                                     }
+                                                    https.get(options2, (res3) => {
+                                                        var data = [], output
+                                                        if (res3.headers["content-encoding"] == 'gzip') {
+                                                            if (verbose) {
+                                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from local server (Image) [gzip compression]")
+                                                            }
+                                                            var gzip = zlib.createGunzip()
+                                                            res3.pipe(gzip)
+                                                            output = gzip
+                                                        }
+                                                        else if (res3.headers["content-encoding"] == 'deflate') {
+                                                            if (verbose) {
+                                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from local server (Image) [deflate compression]")
+                                                            }
+                                                            var deflate = zlib.createDeflate()
+                                                            res3.pipe(deflate)
+                                                            output = deflate
+                                                        }
+                                                        else {
+                                                            if (verbose) {
+                                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from local server (Image)")
+                                                            }
+                                                            output = res3
+                                                        }
+                                                        output.on("data", (chunk) => {
+                                                            data.push(chunk)
+                                                        })
+                                                        output.on("end", () => {
+                                                            var buffer = Buffer.concat(data)
+                                                            res.setHeader("Content-disposition", "attachment; filename=\"" + assetId + "." + (req.query.format != undefined ? req.query.format : "png") + "\"")
+                                                            res.status(200).send(buffer)
+                                                            if (saveFile) {
+                                                                if (filesystem.existsSync("./saved") == false) filesystem.mkdirSync("./saved");
+                                                                filesystem.writeFileSync("./saved/" + assetId + "." + (req.query.format != undefined ? req.query.format : "png"), buffer)
+                                                            }
+                                                            assetfound = true
+                                                        })
+                                                    })
+                                                } else {
+                                                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + assetId + " from the Roblox server!")
+                                                    res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
                                                 }
-                                                https.get(options2, (res3) => {
-                                                    var data = [], output
-                                                    if (res3.headers["content-encoding"] == 'gzip') {
-                                                        if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server (Image) [gzip compression]")
-                                                        }
-                                                        var gzip = zlib.createGunzip()
-                                                        res3.pipe(gzip)
-                                                        output = gzip
-                                                    }
-                                                    else if (res3.headers["content-encoding"] == 'deflate') {
-                                                        if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server (Image) [deflate compression]")
-                                                        }
-                                                        var deflate = zlib.createDeflate()
-                                                        res3.pipe(deflate)
-                                                        output = deflate
-                                                    }
-                                                    else {
-                                                        if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server (Image)")
-                                                        }
-                                                        output = res3
-                                                    }
-                                                    output.on("data", (chunk) => {
-                                                        data.push(chunk)
-                                                    })
-                                                    output.on("end", () => {
-                                                        var buffer = Buffer.concat(data)
-                                                        res.setHeader("Content-disposition", "attachment; filename=\"" + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + "." + (req.query.format != undefined ? req.query.format : "png") + "\"")
-                                                        res.status(200).send(buffer)
-                                                        if (saveFile) {
-                                                            if (filesystem.existsSync("./saved") == false) filesystem.mkdirSync("./saved");
-                                                            filesystem.writeFileSync("./saved/" + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + "." + (req.query.format != undefined ? req.query.format : "png"), buffer)
-                                                        }
-                                                        assetfound = true
-                                                    })
-                                                })
-                                            } else {
-                                                console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from the Roblox server!")
-                                                res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
+                                            }
+                                            else {
+                                                res.status(200).send(infoiresult)
+                                            }
+                                        })
+                                    })
+                                }
+                            })
+                        }).on("error", () => {
+                            res.status(500).end()
+                        })
+                    }
+                    else {
+                        var options1 = {
+                            host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
+                            port: 443,
+                            path: '/v1/assets?assetIds=' + assetId + '&returnPolicy=PlaceHolder&size=700x700&format=' + (req.query.format != undefined ? req.query.format : "png"),
+                            method: "GET"
+                        }
+                        var infoiresult = ""
+                        https.get(options1, (res2) => {
+                            res2.setEncoding("utf8")
+                            res2.on("data", (chunk) => {
+                                infoiresult += chunk
+                            })
+                            res2.on("end", () => {
+                                if (infoiresult.trim().startsWith("{") || infoiresult.trim().startsWith("[")) {
+                                    var jsoninfo1 = JSON.parse(infoiresult)
+                                    if (jsoninfo1["data"] != undefined) {
+                                        var options2 = {
+                                            host: 'tr.rbxcdn.com',
+                                            port: 443,
+                                            path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
+                                            method: "GET",
+                                            headers: {
+                                                "User-Agent": "RobloxStudio/WinInet"
                                             }
                                         }
-                                        else {
-                                            res.status(200).send(infoiresult)
-                                        }
-                                    })
-                                })
-                            }
+                                        https.get(options2, (res3) => {
+
+                                            var data = [], output
+                                            if (res3.headers["content-encoding"] == 'gzip') {
+                                                if (verbose) {
+                                                    console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image) [gzip compression]")
+                                                }
+                                                var gzip = zlib.createGunzip()
+                                                res3.pipe(gzip)
+                                                output = gzip
+                                            }
+                                            else if (res3.headers["content-encoding"] == 'deflate') {
+                                                if (verbose) {
+                                                    console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image) [deflate compression]")
+                                                }
+                                                var deflate = zlib.createDeflate()
+                                                res3.pipe(deflate)
+                                                output = deflate
+                                            }
+                                            else {
+                                                if (verbose) {
+                                                    console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image)")
+                                                }
+                                                output = res3
+                                            }
+                                            output.on("data", (chunk) => {
+                                                data.push(chunk)
+                                            })
+                                            output.on("end", () => {
+                                                var buffer = Buffer.concat(data)
+                                                res.setHeader("Content-disposition", "attachment; filename=\"" + assetId + "." + (req.query.format != undefined ? req.query.format : "png") + "\"")
+                                                res.status(200).send(buffer)
+                                                if (saveFile) {
+                                                    if (filesystem.existsSync("./saved") == false) filesystem.mkdirSync("./saved");
+                                                    filesystem.writeFileSync("./saved/" + assetId + "." + (req.query.format != undefined ? req.query.format : "png"), buffer)
+                                                }
+                                                assetfound = true
+                                            })
+                                        })
+                                    } else {
+                                        console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + assetId + " from the Roblox server!")
+                                        res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
+                                    }
+                                }
+                                else {
+                                    res.status(200).send(infoiresult)
+                                }
+                            })
                         })
-                    }).on("error", () => {
-                        res.status(500).end()
-                    })
+                    }
                 }
                 else {
-                    var options1 = {
-                        host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
-                        port: 443,
-                        path: '/v1/assets?assetIds=' + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + '&returnPolicy=PlaceHolder&size=700x700&format=' + (req.query.format != undefined ? req.query.format : "png"),
-                        method: "GET"
-                    }
-                    var infoiresult = ""
-                    https.get(options1, (res2) => {
-                        res2.setEncoding("utf8")
-                        res2.on("data", (chunk) => {
-                            infoiresult += chunk
-                        })
-                        res2.on("end", () => {
-                            if (infoiresult.trim().startsWith("{") || infoiresult.trim().startsWith("[")) {
-                                var jsoninfo1 = JSON.parse(infoiresult)
-                                if (jsoninfo1["data"] != undefined) {
-                                    var options2 = {
-                                        host: 'tr.rbxcdn.com',
-                                        port: 443,
-                                        path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
-                                        method: "GET",
-                                        headers: {
-                                            "User-Agent": "RobloxStudio/WinInet"
-                                        }
-                                    }
-                                    https.get(options2, (res3) => {
-
-                                        var data = [], output
-                                        if (res3.headers["content-encoding"] == 'gzip') {
-                                            if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server (Image) [gzip compression]")
-                                            }
-                                            var gzip = zlib.createGunzip()
-                                            res3.pipe(gzip)
-                                            output = gzip
-                                        }
-                                        else if (res3.headers["content-encoding"] == 'deflate') {
-                                            if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server (Image) [deflate compression]")
-                                            }
-                                            var deflate = zlib.createDeflate()
-                                            res3.pipe(deflate)
-                                            output = deflate
-                                        }
-                                        else {
-                                            if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from Roblox server (Image)")
-                                            }
-                                            output = res3
-                                        }
-                                        output.on("data", (chunk) => {
-                                            data.push(chunk)
-                                        })
-                                        output.on("end", () => {
-                                            var buffer = Buffer.concat(data)
-                                            res.setHeader("Content-disposition", "attachment; filename=\"" + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + "." + (req.query.format != undefined ? req.query.format : "png") + "\"")
-                                            res.status(200).send(buffer)
-                                            if (saveFile) {
-                                                if (filesystem.existsSync("./saved") == false) filesystem.mkdirSync("./saved");
-                                                filesystem.writeFileSync("./saved/" + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + "." + (req.query.format != undefined ? req.query.format : "png"), buffer)
-                                            }
-                                            assetfound = true
-                                        })
-                                    })
-                                } else {
-                                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + ((req.query.assetid != undefined) ? req.query.assetid : (req.query.assetId != undefined) ? req.query.assetId : req.query.AssetID) + " from the Roblox server!")
-                                    res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
-                                }
-                            }
-                            else {
-                                res.status(200).send(infoiresult)
-                            }
-                        })
-                    })
+                    res.status(404).end()
                 }
-            }
-            else {
-                res.status(404).end()
             }
         }
     }
@@ -2610,16 +2765,17 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                     res.status(res1.statusCode).send(buffer)
                 }
                 else {
+                    var assetId = req.query.assetversionid || req.query.aid
                     var assetfound = false
                     var assetfound1 = false
                     var assetfound2 = false
-                    if (isNumeric(req.query.aid)) {
+                    if (isNumeric(assetId)) {
                         if (verbose) {
-                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server/file (Image)")
+                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server/file (Image)")
                         }
                         filesystem.readdirSync("./icons").forEach(file => {
                             var splitted = file.split('.')
-                            if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                            if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                                 res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
                                 res.status(200).send(filesystem.readFileSync("./icons/" + file))
                                 assetfound2 = true
@@ -2627,9 +2783,9 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                             }
                         })
                         if (assetfound2 == false) {
-                            filesystem.readdirSync("./uploads").forEach(file => {
+                            filesystem.readdirSync("./thumbs").forEach(file => {
                                 var splitted = file.split('.')
-                                if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                                if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                                     res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
                                     res.status(200).send(filesystem.readFileSync("./uploads/" + file))
                                     assetfound1 = true
@@ -2639,31 +2795,18 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                             if (assetfound1 == false) {
                                 filesystem.readdirSync(assetfolder).forEach(file => {
                                     var splitted = file.split('.')
-                                    if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                                    if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                                         res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
                                         res.status(200).send(filesystem.readFileSync(assetfolder + "/" + file))
                                         assetfound = true
                                         return
                                     }
                                 })
-                                assetPackList.forEach((pathAsset) => {
-                                    if (assetfound == false) {
-                                        filesystem.readdirSync(pathAsset).forEach(file => {
-                                            var splitted = file.split('.')
-                                            if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                                res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                                res.status(200).send(filesystem.readFileSync(pathAsset + "/" + file))
-                                                assetfound = true
-                                                return
-                                            }
-                                        })
-                                    }
-                                })
                                 if (assetfound == false && isInternetAvailable) {
                                     var options1 = {
                                         host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
                                         port: 443,
-                                        path: '/v1/assets?assetIds=' + req.query.aid + '&returnPolicy=PlaceHolder&size=' + req.query.wd + 'x' + req.query.ht + '&format=' + req.query.fmt,
+                                        path: '/v1/assets?assetIds=' + assetId + '&returnPolicy=PlaceHolder&size=' + req.query.wd + 'x' + req.query.ht + '&format=' + req.query.fmt,
                                         method: "GET"
                                     }
                                     var infoiresult = ""
@@ -2677,7 +2820,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                         res2.on("end", () => {
                                             var jsoninfo1 = JSON.parse(infoiresult)
                                             if (jsoninfo1["data"] == undefined) {
-                                                console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + req.query.aid + " from the Roblox server!")
+                                                console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + assetId + " from the Roblox server!")
                                                 res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
                                             }
                                             else {
@@ -2696,7 +2839,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                                     var data = [], output
                                                     if (res3.headers["content-encoding"] == 'gzip') {
                                                         if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server (Image) [gzip compression]")
+                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image) [gzip compression]")
                                                         }
                                                         var gzip = zlib.createGunzip()
                                                         res3.pipe(gzip)
@@ -2704,7 +2847,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                                     }
                                                     else if (res3.headers["content-encoding"] == 'deflate') {
                                                         if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server (Image) [deflate compression]")
+                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image) [deflate compression]")
                                                         }
                                                         var deflate = zlib.createDeflate()
                                                         res3.pipe(deflate)
@@ -2712,7 +2855,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                                     }
                                                     else {
                                                         if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server (Image)")
+                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image)")
                                                         }
                                                         output = res3
                                                     }
@@ -2721,7 +2864,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                                     })
                                                     output.on("end", () => {
                                                         var buffer = Buffer.concat(data)
-                                                        res.setHeader("Content-disposition", "attachment; filename=\"" + req.query.aid + "." + req.query.fmt + "\"")
+                                                        res.setHeader("Content-disposition", "attachment; filename=\"" + assetId + "." + req.query.fmt + "\"")
                                                         res.status(200).send(buffer)
                                                         assetfound = true
                                                     })
@@ -2734,146 +2877,28 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                     res.status(404).end()
                                 }
                             }
+
                         }
                     }
-                    else if (isNumeric(req.query.assetversionid)) {
-                        if (verbose) {
-                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server/file (Image)")
-                        }
-                        filesystem.readdirSync("./icons").forEach(file => {
-                            var splitted = file.split('.')
-                            if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                res.status(200).send(filesystem.readFileSync("./icons/" + file))
-                                assetfound2 = true
-                                return
-                            }
-                        })
-                        if (assetfound2 == false) {
-                            filesystem.readdirSync("./uploads").forEach(file => {
-                                var splitted = file.split('.')
-                                if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                    res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                    res.status(200).send(filesystem.readFileSync("./uploads/" + file))
-                                    assetfound1 = true
-                                    return
-                                }
-                            })
-                            if (assetfound1 == false) {
-                                filesystem.readdirSync(assetfolder).forEach(file => {
-                                    var splitted = file.split('.')
-                                    if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                        res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                        res.status(200).send(filesystem.readFileSync(assetfolder + "/" + file))
-                                        assetfound = true
-                                        return
-                                    }
-                                })
-                                assetPackList.forEach((pathAsset) => {
-                                    if (assetfound == false) {
-                                        filesystem.readdirSync(pathAsset).forEach(file => {
-                                            var splitted = file.split('.')
-                                            if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                                res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                                res.status(200).send(filesystem.readFileSync(pathAsset + "/" + file))
-                                                assetfound = true
-                                                return
-                                            }
-                                        })
-                                    }
-                                })
-                                if (assetfound == false && isInternetAvailable) {
-                                    var options1 = {
-                                        host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
-                                        port: 443,
-                                        path: '/v1/assets?assetIds=' + req.query.assetversionid + '&returnPolicy=PlaceHolder&size=' + req.query.wd + 'x' + req.query.ht + '&format=' + req.query.fmt,
-                                        method: "GET"
-                                    }
-                                    var infoiresult = ""
-
-                                    https.get(options1, (res2) => {
-
-                                        res2.setEncoding("utf8")
-                                        res2.on("data", (chunk) => {
-                                            infoiresult += chunk
-                                        })
-                                        res2.on("end", () => {
-                                            var jsoninfo1 = JSON.parse(infoiresult)
-                                            if (jsoninfo1["data"] == undefined) {
-                                                console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + req.query.assetversionid + " from the Roblox server!")
-                                                res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
-                                            }
-                                            else {
-                                                var options2 = {
-                                                    host: 'tr.rbxcdn.com',
-                                                    port: 443,
-                                                    path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
-                                                    method: "GET",
-                                                    headers: {
-                                                        "User-Agent": "RobloxStudio/WinInet"
-                                                    }
-
-                                                }
-                                                https.get(options2, (res3) => {
-
-                                                    var data = [], output
-                                                    if (res3.headers["content-encoding"] == 'gzip') {
-                                                        if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server (Image) [gzip compression]")
-                                                        }
-                                                        var gzip = zlib.createGunzip()
-                                                        res3.pipe(gzip)
-                                                        output = gzip
-                                                    }
-                                                    else if (res3.headers["content-encoding"] == 'deflate') {
-                                                        if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server (Image) [deflate compression]")
-                                                        }
-                                                        var deflate = zlib.createDeflate()
-                                                        res3.pipe(deflate)
-                                                        output = deflate
-                                                    }
-                                                    else {
-                                                        if (verbose) {
-                                                            console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server (Image)")
-                                                        }
-                                                        output = res3
-                                                    }
-                                                    output.on("data", (chunk) => {
-                                                        data.push(chunk)
-                                                    })
-                                                    output.on("end", () => {
-                                                        var buffer = Buffer.concat(data)
-                                                        res.setHeader("Content-disposition", "attachment; filename=\"" + req.query.assetversionid + "." + req.query.fmt + "\"")
-                                                        res.status(200).send(buffer)
-                                                        assetfound = true
-                                                    })
-                                                })
-                                            }
-                                        })
-                                    })
-                                }
-                                else {
-                                    res.status(404).end()
-                                }
-                            }
-                        }
+                    else {
+                        res.status(400).json({ errors: [{ code: 400, message: "Request format is not valid" }] })
                     }
                 }
             })
         })
     }
     else {
+        var assetId = req.query.assetversionid || req.query.aid
         var assetfound = false
         var assetfound1 = false
         var assetfound2 = false
-        if (isNumeric(req.query.aid)) {
+        if (isNumeric(assetId)) {
             if (verbose) {
-                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server/file (Image)")
+                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server/file (Image)")
             }
             filesystem.readdirSync("./icons").forEach(file => {
                 var splitted = file.split('.')
-                if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                     res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
                     res.status(200).send(filesystem.readFileSync("./icons/" + file))
                     assetfound2 = true
@@ -2881,11 +2906,11 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                 }
             })
             if (assetfound2 == false) {
-                filesystem.readdirSync("./uploads").forEach(file => {
+                filesystem.readdirSync("./thumbs").forEach(file => {
                     var splitted = file.split('.')
-                    if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                    if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                         res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                        res.status(200).send(filesystem.readFileSync("./uploads/" + file))
+                        res.status(200).send(filesystem.readFileSync("./thumbs/" + file))
                         assetfound1 = true
                         return
                     }
@@ -2893,31 +2918,18 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                 if (assetfound1 == false) {
                     filesystem.readdirSync(assetfolder).forEach(file => {
                         var splitted = file.split('.')
-                        if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
+                        if (splitted[0] == assetId.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
                             res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
                             res.status(200).send(filesystem.readFileSync(assetfolder + "/" + file))
                             assetfound = true
                             return
                         }
                     })
-                    assetPackList.forEach((pathAsset) => {
-                        if (assetfound == false) {
-                            filesystem.readdirSync(pathAsset).forEach(file => {
-                                var splitted = file.split('.')
-                                if (splitted[0] == req.query.aid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                    res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                    res.status(200).send(filesystem.readFileSync(pathAsset + "/" + file))
-                                    assetfound = true
-                                    return
-                                }
-                            })
-                        }
-                    })
                     if (assetfound == false && isInternetAvailable) {
                         var options1 = {
                             host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
                             port: 443,
-                            path: '/v1/assets?assetIds=' + req.query.aid + '&returnPolicy=PlaceHolder&size=' + req.query.wd + 'x' + req.query.ht + '&format=' + req.query.fmt,
+                            path: '/v1/assets?assetIds=' + assetId + '&returnPolicy=PlaceHolder&size=' + req.query.wd + 'x' + req.query.ht + '&format=' + req.query.fmt,
                             method: "GET"
                         }
                         var infoiresult = ""
@@ -2931,7 +2943,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                             res2.on("end", () => {
                                 var jsoninfo1 = JSON.parse(infoiresult)
                                 if (jsoninfo1["data"] == undefined) {
-                                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + req.query.aid + " from the Roblox server!")
+                                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + assetId + " from the Roblox server!")
                                     res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
                                 }
                                 else {
@@ -2950,7 +2962,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                         var data = [], output
                                         if (res3.headers["content-encoding"] == 'gzip') {
                                             if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server (Image) [gzip compression]")
+                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image) [gzip compression]")
                                             }
                                             var gzip = zlib.createGunzip()
                                             res3.pipe(gzip)
@@ -2958,7 +2970,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                         }
                                         else if (res3.headers["content-encoding"] == 'deflate') {
                                             if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server (Image) [deflate compression]")
+                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image) [deflate compression]")
                                             }
                                             var deflate = zlib.createDeflate()
                                             res3.pipe(deflate)
@@ -2966,7 +2978,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                         }
                                         else {
                                             if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.aid + " from Roblox server (Image)")
+                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + assetId + " from Roblox server (Image)")
                                             }
                                             output = res3
                                         }
@@ -2975,7 +2987,7 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                                         })
                                         output.on("end", () => {
                                             var buffer = Buffer.concat(data)
-                                            res.setHeader("Content-disposition", "attachment; filename=\"" + req.query.aid + "." + req.query.fmt + "\"")
+                                            res.setHeader("Content-disposition", "attachment; filename=\"" + assetId + "." + req.query.fmt + "\"")
                                             res.status(200).send(buffer)
                                             assetfound = true
                                         })
@@ -2990,128 +3002,8 @@ app.get("/Game/Tools/ThumbnailAsset.ashx", (req, res) => {
                 }
             }
         }
-        else if (isNumeric(req.query.assetversionid)) {
-            if (verbose) {
-                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server/file (Image)")
-            }
-            filesystem.readdirSync("./icons").forEach(file => {
-                var splitted = file.split('.')
-                if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                    res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                    res.status(200).send(filesystem.readFileSync("./icons/" + file))
-                    assetfound2 = true
-                    return
-                }
-            })
-            if (assetfound2 == false) {
-                filesystem.readdirSync("./uploads").forEach(file => {
-                    var splitted = file.split('.')
-                    if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                        res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                        res.status(200).send(filesystem.readFileSync("./uploads/" + file))
-                        assetfound1 = true
-                        return
-                    }
-                })
-                if (assetfound1 == false) {
-                    filesystem.readdirSync(assetfolder).forEach(file => {
-                        var splitted = file.split('.')
-                        if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                            res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                            res.status(200).send(filesystem.readFileSync(assetfolder + "/" + file))
-                            assetfound = true
-                            return
-                        }
-                    })
-                    assetPackList.forEach((pathAsset) => {
-                        if (assetfound == false) {
-                            filesystem.readdirSync(pathAsset).forEach(file => {
-                                var splitted = file.split('.')
-                                if (splitted[0] == req.query.assetversionid.toString().trim() && (file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg") || file.endsWith(".bmp"))) {
-                                    res.setHeader("Content-disposition", "attachment; filename=\"" + file + "\"")
-                                    res.status(200).send(filesystem.readFileSync(pathAsset + "/" + file))
-                                    assetfound = true
-                                    return
-                                }
-                            })
-                        }
-                    })
-                    if (assetfound == false && isInternetAvailable) {
-                        var options1 = {
-                            host: (proxyUrl != "" ? 'thumbnails.' + proxyUrl : 'thumbnails.roblox.com'),
-                            port: 443,
-                            path: '/v1/assets?assetIds=' + req.query.assetversionid + '&returnPolicy=PlaceHolder&size=' + req.query.wd + 'x' + req.query.ht + '&format=' + req.query.fmt,
-                            method: "GET"
-                        }
-                        var infoiresult = ""
-
-                        https.get(options1, (res2) => {
-
-                            res2.setEncoding("utf8")
-                            res2.on("data", (chunk) => {
-                                infoiresult += chunk
-                            })
-                            res2.on("end", () => {
-                                var jsoninfo1 = JSON.parse(infoiresult)
-                                if (jsoninfo1["data"] == undefined) {
-                                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> Something went wrong when trying to download image " + req.query.assetversionid + " from the Roblox server!")
-                                    res.status(400).send("{\"errors\":[{\"code\": 0, \"message\":\"BadRequest\"}]}")
-                                }
-                                else {
-                                    var options2 = {
-                                        host: 'tr.rbxcdn.com',
-                                        port: 443,
-                                        path: jsoninfo1["data"][0]["imageUrl"].toString().slice(21),
-                                        method: "GET",
-                                        headers: {
-                                            "User-Agent": "RobloxStudio/WinInet"
-                                        }
-
-                                    }
-                                    https.get(options2, (res3) => {
-
-                                        var data = [], output
-                                        if (res3.headers["content-encoding"] == 'gzip') {
-                                            if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server (Image) [gzip compression]")
-                                            }
-                                            var gzip = zlib.createGunzip()
-                                            res3.pipe(gzip)
-                                            output = gzip
-                                        }
-                                        else if (res3.headers["content-encoding"] == 'deflate') {
-                                            if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server (Image) [deflate compression]")
-                                            }
-                                            var deflate = zlib.createDeflate()
-                                            res3.pipe(deflate)
-                                            output = deflate
-                                        }
-                                        else {
-                                            if (verbose) {
-                                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Getting " + req.query.assetversionid + " from Roblox server (Image)")
-                                            }
-                                            output = res3
-                                        }
-                                        output.on("data", (chunk) => {
-                                            data.push(chunk)
-                                        })
-                                        output.on("end", () => {
-                                            var buffer = Buffer.concat(data)
-                                            res.setHeader("Content-disposition", "attachment; filename=\"" + req.query.assetversionid + "." + req.query.fmt + "\"")
-                                            res.status(200).send(buffer)
-                                            assetfound = true
-                                        })
-                                    })
-                                }
-                            })
-                        })
-                    }
-                    else {
-                        res.status(404).end()
-                    }
-                }
-            }
+        else {
+            res.status(400).json({ errors: [{ code: 400, message: "Request format is not valid" }] })
         }
     }
 })
@@ -3146,31 +3038,61 @@ app.post("/game/join.ashx", (req, res) => {
     res.setHeader("content-type", "text/plain; charset=utf-8")
     if (verbose) console.log("\x1b[32m%s\x1b[0m", "<INFO> Mid-2017 or earlier (or Player) detected, using join.ashx")
     if (filesystem.existsSync("./game/join.ashx")) {
-        if (filesystem.existsSync(privateKey)) {
-            res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("./game/join.ashx")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("./game/join.ashx", "utf8"))
+        if (rbxSigVersion > 1) {
+            if (filesystem.existsSync(private256Key)) {
+                res.status(200).send((useNewSignatureFormat ? "--rbxsig" + rbxSigVersion + "%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("./game/join.ashx")]), filesystem.readFileSync(private256Key, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("./game/join.ashx", "utf8"))
+            }
+            else {
+                res.status(200).send(filesystem.readFileSync("./game/join.ashx"))
+            }
         }
         else {
-            res.status(200).send(filesystem.readFileSync("./game/join.ashx"))
+            if (filesystem.existsSync(privateKey)) {
+                res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("./game/join.ashx")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("./game/join.ashx", "utf8"))
+            }
+            else {
+                res.status(200).send(filesystem.readFileSync("./game/join.ashx"))
+            }
         }
     }
     else {
         if (req.query.isTeleport == "true") {
             generateJoinScript(req.query.isTeleport != undefined ? req.query.isTeleport : "false").then(async (result) => {
                 await delay(300)
+                if (rbxSigVersion > 1) {
+                    if (filesystem.existsSync(privateKey)) {
+                        res.status(200).send((useNewSignatureFormat ? "--rbxsig" + rbxSigVersion + "%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(private256Key, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
+                    }
+                    else {
+                        res.status(200).send(filesystem.readFileSync("joinscript.txt"))
+                    }
+                }
+                else {
+                    if (filesystem.existsSync(privateKey)) {
+                        res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
+                    }
+                    else {
+                        res.status(200).send(filesystem.readFileSync("joinscript.txt"))
+                    }
+                }
+            })
+        }
+        else {
+            if (rbxSigVersion > 1) {
+                if (filesystem.existsSync(privateKey)) {
+                    res.status(200).send((useNewSignatureFormat ? "--rbxsig" + rbxSigVersion + "%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(private256Key, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
+                }
+                else {
+                    res.status(200).send(filesystem.readFileSync("joinscript.txt"))
+                }
+            }
+            else {
                 if (filesystem.existsSync(privateKey)) {
                     res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
                 }
                 else {
                     res.status(200).send(filesystem.readFileSync("joinscript.txt"))
                 }
-            })
-        }
-        else {
-            if (filesystem.existsSync(privateKey)) {
-                res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
-            }
-            else {
-                res.status(200).send(filesystem.readFileSync("joinscript.txt"))
             }
         }
     }
@@ -3179,13 +3101,23 @@ app.post("/game/join.ashx", (req, res) => {
 app.post("/game/placelauncher.ashx", (req, res) => {
     res.setHeader("cache-control", "no-cache")
     if (verbose) console.log("\x1b[32m%s\x1b[0m", "<INFO> 2018 or later (Player) detected, using placelauncher.ashx")
-    res.status(200).send("{\"jobId\": \"Test\", \"status\":2, \"joinScriptUrl\":\"http://reblox.zip/game/join.ashx?isTeleport=" + (req.query.isTeleport != undefined ? req.query.isTeleport : "false") + "\",\"authenticationUrl\":\"http://reblox.zip/Login/Negotiate.ashx\", \"authenticationTicket\": \"SomeTicketThatDoesntCrash\", \"message\": \"\"}")
+    if (rbxSigVersion >= 2 && userId < 1) {
+        res.status(400).send("{\"jobId\": \"Test\", \"status\":12, \"joinScriptUrl\":\"http://reblox.zip/game/join.ashx?isTeleport=" + (req.query.isTeleport != undefined ? req.query.isTeleport : "false") + "\",\"authenticationUrl\":\"http://reblox.zip/Login/Negotiate.ashx\", \"authenticationTicket\": \"SomeTicketThatDoesntCrash\", \"message\": \"Cannot join game with no authenticated user.\"}")
+    }
+    else {
+        res.status(200).send("{\"jobId\": \"Test\", \"status\":2, \"joinScriptUrl\":\"http://reblox.zip/game/join.ashx?isTeleport=" + (req.query.isTeleport != undefined ? req.query.isTeleport : "false") + "\",\"authenticationUrl\":\"http://reblox.zip/Login/Negotiate.ashx\", \"authenticationTicket\": \"SomeTicketThatDoesntCrash\", \"message\": \"\"}")
+    }
 })
 
 app.get("/game/placelauncher.ashx", (req, res) => {
     res.setHeader("cache-control", "no-cache")
-    if (verbose) console.log("\x1b[32m%s\x1b[0m", "<INFO> 2016 or later (Player) detected, using placelauncher.ashx")
-    res.status(200).send("{\"jobId\": \"Test\", \"status\":2, \"joinScriptUrl\":\"http://reblox.zip/game/join.ashx?isTeleport=" + (req.query.isTeleport != undefined ? req.query.isTeleport : "false") + "\",\"authenticationUrl\":\"http://reblox.zip/Login/Negotiate.ashx\", \"authenticationTicket\": \"SomeTicketThatDoesntCrash\", \"message\": \"\"}")
+    if (verbose) console.log("\x1b[32m%s\x1b[0m", "<INFO> 2015 or later (Player) detected, using placelauncher.ashx")
+    if (rbxSigVersion >= 2 && userId < 1) {
+        res.status(400).send("{\"jobId\": \"Test\", \"status\":12, \"joinScriptUrl\":\"http://reblox.zip/game/join.ashx?isTeleport=" + (req.query.isTeleport != undefined ? req.query.isTeleport : "false") + "\",\"authenticationUrl\":\"http://reblox.zip/Login/Negotiate.ashx\", \"authenticationTicket\": \"SomeTicketThatDoesntCrash\", \"message\": \"Cannot join game with no authenticated user.\"}")
+    }
+    else {
+        res.status(200).send("{\"jobId\": \"Test\", \"status\":2, \"joinScriptUrl\":\"http://reblox.zip/game/join.ashx?isTeleport=" + (req.query.isTeleport != undefined ? req.query.isTeleport : "false") + "\",\"authenticationUrl\":\"http://reblox.zip/Login/Negotiate.ashx\", \"authenticationTicket\": \"SomeTicketThatDoesntCrash\", \"message\": \"\"}")
+    }
 })
 
 app.get("/game/join.ashx", (req, res) => {
@@ -3193,35 +3125,64 @@ app.get("/game/join.ashx", (req, res) => {
     res.setHeader("content-type", "text/plain; charset=utf-8")
     if (verbose) console.log("\x1b[32m%s\x1b[0m", "<INFO> Mid-2017 or earlier (or Player) detected, using join.ashx")
     if (filesystem.existsSync("./game/join.ashx")) {
-        if (filesystem.existsSync(privateKey)) {
-            res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("./game/join.ashx")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("./game/join.ashx", "utf8"))
+        if (rbxSigVersion > 1) {
+            if (filesystem.existsSync(private256Key)) {
+                res.status(200).send((useNewSignatureFormat ? "--rbxsig" + rbxSigVersion + "%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("./game/join.ashx")]), filesystem.readFileSync(private256Key, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("./game/join.ashx", "utf8"))
+            }
+            else {
+                res.status(200).send(filesystem.readFileSync("./game/join.ashx"))
+            }
         }
         else {
-            res.status(200).send(filesystem.readFileSync("./game/join.ashx"))
+            if (filesystem.existsSync(privateKey)) {
+                res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("./game/join.ashx")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("./game/join.ashx", "utf8"))
+            }
+            else {
+                res.status(200).send(filesystem.readFileSync("./game/join.ashx"))
+            }
         }
     }
     else {
         if (req.query.isTeleport == "true") {
             generateJoinScript(req.query.isTeleport != undefined ? req.query.isTeleport : "false").then(async (result) => {
+                await delay(300)
+                if (rbxSigVersion > 1) {
+                    if (filesystem.existsSync(privateKey)) {
+                        res.status(200).send((useNewSignatureFormat ? "--rbxsig" + rbxSigVersion + "%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(private256Key, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
+                    }
+                    else {
+                        res.status(200).send(filesystem.readFileSync("joinscript.txt"))
+                    }
+                }
+                else {
+                    if (filesystem.existsSync(privateKey)) {
+                        res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
+                    }
+                    else {
+                        res.status(200).send(filesystem.readFileSync("joinscript.txt"))
+                    }
+                }
+            })
+        }
+        else {
+            if (rbxSigVersion > 1) {
                 if (filesystem.existsSync(privateKey)) {
-                    await delay(300)
+                    res.status(200).send((useNewSignatureFormat ? "--rbxsig" + rbxSigVersion + "%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(private256Key, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
+                }
+                else {
+                    res.status(200).send(filesystem.readFileSync("joinscript.txt"))
+                }
+            }
+            else {
+                if (filesystem.existsSync(privateKey)) {
                     res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
                 }
                 else {
                     res.status(200).send(filesystem.readFileSync("joinscript.txt"))
                 }
-            })
-        }
-        else {
-            if (filesystem.existsSync(privateKey)) {
-                res.status(200).send((useNewSignatureFormat ? "--rbxsig%" : "%") + crypto.sign("SHA1", Buffer.concat([Buffer.from([0x0D, 0x0A]), filesystem.readFileSync("joinscript.txt")]), filesystem.readFileSync(privateKey, "utf8")).toString("base64") + "%\r\n" + filesystem.readFileSync("joinscript.txt", "utf8"))
-            }
-            else {
-                res.status(200).send(filesystem.readFileSync("joinscript.txt"))
             }
         }
     }
-
 })
 
 app.get("/Data/AutoSave.ashx", (req, res) => {
@@ -3472,10 +3433,10 @@ app.get("/Game/Tools/InsertAsset.ashx", (req, res) => {
     var result = "<List></List>"
     var setpath = ""
     if (filesystem.existsSync("./sets")) {
-        if (req.query.userid != undefined) {
+        if (req.query.userid != undefined && isNumeric(req.query.userid)) {
             setpath = "./sets/u" + req.query.userid + ".xml"
         }
-        else if (req.query.sid != undefined) {
+        else if (req.query.sid != undefined && isNumeric(req.query.sid)) {
             setpath = "./sets/s" + req.query.sid + ".xml"
         }
         else if (req.query.type == "base") {
@@ -3483,14 +3444,20 @@ app.get("/Game/Tools/InsertAsset.ashx", (req, res) => {
         }
     }
 
+    if (isNumeric(req.query.userid) == false && isNumeric(req.query.sid) == false && req.query.type != "base") {
+        res.status(200).send(result)
+        return
+    }
+
     if (setpath != "" && filesystem.existsSync(setpath)) {
         result = filesystem.readFileSync(setpath)
+        res.status(200).send(result)
     } else {
         if (isInternetAvailable) {
             var options = {
                 host: "sets.pizzaboxer.xyz",
                 port: 443,
-                path: "/Game/Tools/InsertAsset.ashx" + req.originalUrl.replace(new RegExp("(.*)\/Game\/InsertAsset\.ashx", "g"), ""),
+                path: "/Game/Tools/InsertAsset.ashx" + req.originalUrl.replace(new RegExp("\/Game\/Tools\/InsertAsset\.ashx", "g"), ""),
                 method: "GET"
             }
 
@@ -3512,12 +3479,13 @@ app.get("/Game/Tools/InsertAsset.ashx", (req, res) => {
                         console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Setting the result to the request result")
                         console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Status code: " + res1.statusCode)
                     }
+                    res.status(200).send(result)
                 })
             })
         }
     }
 
-    res.status(200).send(result)
+    
 })
 
 app.post("/Error/Dmp.ashx", (_, res) => {
@@ -3552,6 +3520,9 @@ app.get("/points/get-point-balance", (_, res) => {
     res.status(200).send("{\"success\": true, \"pointBalance\": 0}") //STUB
 })
 
+app.get("/v1/universes/:unid/users/:id/all-time", (_, res) => {
+    res.status(200).send("{\"allTimeScore\": 0}") //STUB
+})
 app.get("/Game/Badge/IsBadgeDisabled.ashx", (_, res) => {
     res.status(200).send(0) //STUB
 })
@@ -3839,8 +3810,381 @@ app.get("/v1/avatar-fetch", async (req, res) => {
     }
 })
 
-app.post("/users/filter-friends", (_, res) => {
-    res.status(200).send("[]")
+app.post("/friends/filter", async (req, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
+    res.setHeader("cache-control", "no-cache")
+    if (joining) {
+        try {
+            var options = {
+                host: ip,
+                port: 80,
+                path: "/friends/filter",
+                method: "POST",
+                headers: {
+                    "Cookie": req.headers["cookie"] != undefined ? req.headers["cookie"] : ""
+                }
+            }
+
+            var req1 = http.request(options, (res1) => {
+                res1.setEncoding("utf-8")
+                var data = ""
+                res1.on("data", (chunk) => {
+                    data += chunk
+                })
+                res1.on("end", () => {
+                    res.status(res1.statusCode).send(data)
+                })
+            })
+        } catch {
+            res.status(500).end()
+        }
+        req1.write(JSON.stringify(req.body))
+        req1.end()
+    }
+    else {
+        var originUserId = 0
+        if (req.headers["cookie"] != undefined) {
+            //incase there's other cookies as well
+            if (req.headers["cookie"].includes(';')) {
+                var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+                var match1 = regex1.exec(req.headers["cookie"])
+
+                if (match1 != null && match1.length > 0) {
+                    var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                        return
+                    }
+                }
+                else {
+                    res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                    return
+                }
+            }
+            else {
+
+                var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+                var match = regex2.exec(req.headers["cookie"])
+
+                if (match != null && match.length > 0) {
+                    var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                        return
+                    }
+                }
+                else {
+                    res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                    return
+                }
+            }
+        }
+        else {
+            res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+            return
+        }
+        var verified = false
+        var friendsExistsList = []
+        var result = []
+        if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
+            if (filesystem.existsSync(RBDFpath)) {
+                const stream = filesystem.createReadStream(RBDFpath)
+
+                const rl = readline.createInterface({
+                    input: stream,
+                    crlfDelay: Infinity
+                })
+
+                for await (const line of rl) {
+                    if (line == "RBDF==") {
+                        verified = true
+                    }
+                    else {
+                        if (line.startsWith("<Friendship")) {
+                            if (Array.isArray(req.body["otherUserIds"])) {
+                                req.body["otherUserIds"].forEach((id) => {
+                                    if (line.includes("Receiver=" + id + " ") || line.includes("Sender=" + id + ">")) {
+                                        var matchvalue = new RegExp("<Friendship Receiver\=(.*?) Sender\=(.*?)>")
+                                        var matches = matchvalue.exec(line)
+                                        if (matches != null && matches.length > 0) {
+                                            if (isNumeric(matches[1]) && isNumeric(matches[2])) {
+                                                if (matches[1] == originUserId && matches[2] == id) {
+                                                    if (friendsExistsList.includes((matches[2])) == false) {
+                                                        friendsExistsList.push(matches[2])
+                                                    }
+                                                }
+                                                else if (matches[2] == originUserId && matches[1] == id) {
+                                                    if (friendsExistsList.includes((matches[1])) == false) {
+                                                        friendsExistsList.push(matches[1])
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                })
+                            }
+                            else if (typeof (req.body["otherUserIds"]) == "string") {
+                                if (line.includes("Receiver=" + req.body["otherUserIds"] + " ") || line.includes("Sender=" + req.body["otherUserIds"] + ">")) {
+                                    var matchvalue = new RegExp("<Friendship Receiver\=(.*?) Sender\=(.*?)>")
+                                    var matches = matchvalue.exec(line)
+                                    if (matches != null && matches.length > 0) {
+                                        if (isNumeric(matches[1]) && isNumeric(matches[2])) {
+                                            if (matches[1] == originUserId && matches[2] == req.body["otherUserIds"]) {
+                                                if (friendsExistsList.includes((matches[2])) == false) {
+                                                    friendsExistsList.push(matches[2])
+                                                }
+                                            }
+                                            else if (matches[2] == originUserId && matches[1] == req.body["otherUserIds"]) {
+                                                if (friendsExistsList.includes((matches[1])) == false) {
+                                                    friendsExistsList.push(matches[1])
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else if (line.startsWith("<PlayerInformation")) {
+                            var matchvalue2 = new RegExp("<PlayerInformation UserId\=(.*?) Username\=(.*?)>")
+                            var match2 = matchvalue2.exec(line)
+
+                            if (match2 != null && match2.length > 0) {
+                                if (isNumeric(match2[1])) {
+                                    if (friendsExistsList.includes(match2[1])) {
+                                        result.push({ Id: parseInt(match2[1]), Username: match2[2], AvatarUri: "http://www.reblox.zip/avatar-thumbnail/image?userId=" + match2[1], AvatarFinal: true, isOnline: false })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                stream.destroy()
+                rl.close()
+                if (verified == true) {
+                    res.status(200).json(result)
+                }
+                else {
+                    res.status(500).end()
+                }
+            }
+            else {
+                res.status(200).send("[]")
+            }
+        }
+        else {
+            res.status(200).send("[]")
+        }
+    }
+})
+
+app.post("/users/filter-friends", async (req, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
+    res.setHeader("cache-control", "no-cache")
+    if (joining) {
+        try {
+            var options = {
+                host: ip,
+                port: 80,
+                path: "/users/filter-friends",
+                method: "POST",
+                headers: {
+                    "Cookie": req.headers["cookie"] != undefined ? req.headers["cookie"] : ""
+                }
+            }
+
+            var req1 = http.request(options, (res1) => {
+                res1.setEncoding("utf-8")
+                var data = ""
+                res1.on("data", (chunk) => {
+                    data += chunk
+                })
+                res1.on("end", () => {
+                    res.status(res1.statusCode).send(data)
+                })
+            })
+        } catch {
+            res.status(500).end()
+        }
+        req1.write(JSON.stringify(req.body))
+        req1.end()
+    }
+    else {
+        var originUserId = 0
+        if (req.headers["requester"] == "Server") {
+            originUserId = req.body["userId"] != undefined ? req.body["userId"] : 0
+        }
+        else {
+            if (req.headers["cookie"] != undefined) {
+                //incase there's other cookies as well
+                if (req.headers["cookie"].includes(';')) {
+                    var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+                    var match1 = regex1.exec(req.headers["cookie"])
+
+                    if (match1 != null && match1.length > 0) {
+                        var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                        var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                        if (typeof (extractedUserId) == "number") {
+                            originUserId = parseInt(extractedUserId)
+                        }
+                        else {
+                            res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                            return
+                        }
+                    }
+                    else {
+                        res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                        return
+                    }
+                }
+                else {
+
+                    var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+                    var match = regex2.exec(req.headers["cookie"])
+
+                    if (match != null && match.length > 0) {
+                        var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                        var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                        if (typeof (extractedUserId) == "number") {
+                            originUserId = parseInt(extractedUserId)
+                        }
+                        else {
+                            res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                            return
+                        }
+                    }
+                    else {
+                        res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                        return
+                    }
+                }
+            }
+            else {
+                res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                return
+            }
+        }
+        var verified = false
+        var friendsExistsList = []
+        var informationList = []
+        var result = []
+        if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
+            if (filesystem.existsSync(RBDFpath)) {
+                const stream = filesystem.createReadStream(RBDFpath)
+
+                const rl = readline.createInterface({
+                    input: stream,
+                    crlfDelay: Infinity
+                })
+
+                for await (const line of rl) {
+                    if (line == "RBDF==") {
+                        verified = true
+                    }
+                    else {
+                        if (line.startsWith("<Friendship")) {
+                            if (Array.isArray(req.body["otherUserIds"])) {
+                                req.body["otherUserIds"].forEach((id) => {
+                                    if (line.includes("Receiver=" + id + " ") || line.includes("Sender=" + id + ">")) {
+                                        var matchvalue = new RegExp("<Friendship Receiver\=(.*?) Sender\=(.*?)>")
+                                        var matches = matchvalue.exec(line)
+                                        if (matches != null && matches.length > 0) {
+                                            if (isNumeric(matches[1]) && isNumeric(matches[2])) {
+                                                if (matches[1] == originUserId && matches[2] == id) {
+                                                    if (friendsExistsList.includes((matches[2])) == false) {
+                                                        friendsExistsList.push(matches[2])
+                                                        var index = informationList.find((arrayvalue) => arrayvalue["Id"]== matches[2])
+                                                        if (index != undefined) {
+                                                            result.push({ Id: parseInt(matches[2]), Username: index["Username"], AvatarUri: "http://www.reblox.zip/avatar-thumbnail/image?userId=" + matches[2], AvatarFinal: true, isOnline: false })
+                                                        }
+                                                    }
+                                                }
+                                                else if (matches[2] == originUserId && matches[1] == id) {
+                                                    if (friendsExistsList.includes((matches[1])) == false) {
+                                                        friendsExistsList.push(matches[1])
+                                                        var index = informationList.find((arrayvalue) => arrayvalue["Id"] == matches[1])
+                                                        if (index != undefined) {
+                                                            result.push({ Id: parseInt(matches[1]), Username: index["Username"], AvatarUri: "http://www.reblox.zip/avatar-thumbnail/image?userId=" + matches[1], AvatarFinal: true, isOnline: false })
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                })
+                            }
+                            else if (typeof (req.body["otherUserIds"]) == "string") {
+                                if (line.includes("Receiver=" + req.body["otherUserIds"] + " ") || line.includes("Sender=" + req.body["otherUserIds"] + ">")) {
+                                    var matchvalue = new RegExp("<Friendship Receiver\=(.*?) Sender\=(.*?)>")
+                                    var matches = matchvalue.exec(line)
+                                    if (matches != null && matches.length > 0) {
+                                        if (isNumeric(matches[1]) && isNumeric(matches[2])) {
+                                            if (matches[1] == originUserId && matches[2] == req.body["otherUserIds"]) {
+                                                if (friendsExistsList.includes((matches[2])) == false) {
+                                                    friendsExistsList.push(matches[2])
+                                                    var index = informationList.find((arrayvalue) => arrayvalue["Id"] == matches[2])
+                                                    if (index != undefined) {
+                                                        result.push({ Id: parseInt(matches[2]), Username: index["Username"], AvatarUri: "http://www.reblox.zip/avatar-thumbnail/image?userId=" + matches[2], AvatarFinal: true, isOnline: false })
+                                                    }
+                                                }
+                                            }
+                                            else if (matches[2] == originUserId && matches[1] == req.body["otherUserIds"]) {
+                                                if (friendsExistsList.includes((matches[1])) == false) {
+                                                    friendsExistsList.push(matches[1])
+                                                    var index = informationList.find((arrayvalue) => arrayvalue["Id"] == matches[1])
+                                                    if (index != undefined) {
+                                                        result.push({ Id: parseInt(matches[1]), Username: index["Username"], AvatarUri: "http://www.reblox.zip/avatar-thumbnail/image?userId=" + matches[1], AvatarFinal: true, isOnline: false })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else if (line.startsWith("<PlayerInformation")) {
+                            var matchvalue2 = new RegExp("<PlayerInformation UserId\=(.*?) Username\=(.*?)>")
+                            var match2 = matchvalue2.exec(line) 
+
+                            if (match2 != null && match2.length > 0) {
+                                if (isNumeric(match2[1])) {
+                                    if (friendsExistsList.includes(match2[1])) {
+                                        result.push({ Id: parseInt(match2[1]), Username: match2[2], AvatarUri: "http://www.reblox.zip/avatar-thumbnail/image?userId=" + match2[1], AvatarFinal: true, isOnline: false })
+                                    }
+                                    else {
+                                        informationList.push({ Id: parseInt(match2[1]), Username: match2[2]}) //basically a queue for future friendships
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                stream.destroy()
+                rl.close()
+                if (verified == true) {
+                    res.status(200).json(result)
+                }
+                else {
+                    res.status(500).end()
+                }
+            }
+            else {
+                res.status(200).send("[]")
+            }
+        }
+        else {
+            res.status(200).send("[]")
+        }
+    }
 })
 
 app.get("/users/inventory/list-json", (req, res) => {
@@ -3948,11 +4292,11 @@ app.get("/v1/universes/:id/configuration", (req, res) => {
                     return
                 }
             })
-            if (found == false) res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReBlox Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
+            if (found == false) res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReLive Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
         }
     }
     else {
-        res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReBlox Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
+        res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReLive Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
     }
 })
 
@@ -3972,11 +4316,11 @@ app.get("/v2/universes/:id/configuration", (req, res) => {
                     return
                 }
             })
-            if (found == false) res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReBlox Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
+            if (found == false) res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReLive Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
         }
     }
     else {
-        res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReBlox Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
+        res.status(200).send("{\"id\": " + req.params.id + ", \"name\": \"ReLive Place\", \"universeAvatarType\": \"PlayerChoice\", \"universeScaleType\": \"AllScales\",\"universeAnimationType\": \"PlayerChoice\", \"universeCollisionType\": \"OuterBox\", \"universeBodyType\": \"Standard\", \"universeJointPositioningType\": \"ArtistIntent\", \"isArchived\": false, \"isFriendsOnly\": false, \"genre\": \"Tutorial\", \"playableDevices\": [\"Computer\", \"Phone\", \"Tablet\"], \"isForSale\": false, \"studioAccessToApisAllowed\": true, \"permissions\": { \"IsThirdPartyTeleportAllowed\": true, \"IsThirdPartyAssetAllowed\": true, \"IsThirdPartyPurchaseAllowed\": true, \"IsClientTeleportAllowed\": true }, \"universeAvatarMinScales\": {\"height\": 0.9, \"width\": 0.7, \"head\": 0.95, \"depth\": 0, \"proportion\": 0, \"bodyType\": 0}, \"universeAvatarMaxScales\": {\"height\": 1.05, \"width\": 1, \"head\": 1, \"depth\": 1, \"proportion\": 1, \"bodyType\": 1}, \"privacyType\": \"Public\", \"fiatModerationStatus\": \"NotModerated\"}")
     }
 })
 
@@ -4062,9 +4406,362 @@ app.get("/Asset/BodyColors.ashx", (req, res) => {
         }
     }
 })
-app.get("/userblock/getblockedusers", (req, res) => {
-    res.setHeader("content-type", "application/json; charset=utf-8")
-    res.status(200).send("{\"data\":{\"blockedUserIds\":[],\"blockedUsers\":[],\"cursor\":null},\"error\":null}") //STUB
+
+app.post("/userblock/blockuser", async (req, res) => {
+    if (joining) {
+        try {
+            var options = {
+                host: ip,
+                port: 80,
+                path: "/userblock/blockuser",
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Cookie": req.headers["cookie"] != undefined ? req.headers["cookie"] : ""
+                }
+            }
+
+            var req1 = http.request(options, (res1) => {
+                res1.setEncoding("utf-8")
+                var data = ""
+                res1.on("data", (chunk) => {
+                    data += chunk
+                })
+                res1.on("end", () => {
+                    res.setHeader("content-type", "application/json; charset=utf-8")
+                    res.status(res1.statusCode).send(data)
+                })
+            })
+            req1.write(JSON.stringify(req.body))
+            req1.end()
+
+        } catch {
+            res.status(500).end()
+        }
+    }
+    else {
+        var verified = false
+        var replacementtext = ""
+        res.setHeader("content-type", "application/json; charset=utf-8")
+        var originUserId = 0
+        if (req.headers["requester"] == "Server") {
+            originUserId = req.body.blockerId
+            req.body.userId = req.body.blockeeId
+        }
+        else {
+            if (req.headers["cookie"] != undefined) {
+                //incase there's other cookies as well
+                if (req.headers["cookie"].includes(';')) {
+                    var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+                    var match1 = regex1.exec(req.headers["cookie"])
+
+                    if (match1 != null && match1.length > 0) {
+                        var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                        var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                        if (typeof (extractedUserId) == "number") {
+                            originUserId = extractedUserId
+                        }
+                        else {
+                            if (req.query.userId == undefined) {
+                                res.status(401).json({ success: false, message: "Failure" })
+                                return
+                            }
+                        }
+                    }
+                    else {
+                        res.status(401).json({ success: false, message: "Failure" })
+                        return
+                    }
+                }
+                else {
+
+                    var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+                    var match = regex2.exec(req.headers["cookie"])
+
+                    if (match != null && match.length > 0) {
+                        var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                        var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                        if (typeof (extractedUserId) == "number") {
+                            originUserId = extractedUserId
+                        }
+                        else {
+                            if (req.query.userId == undefined) {
+                                res.status(401).json({ success: false, message: "Failure" })
+                                return
+                            }
+                        }
+                    }
+                    else {
+                        res.status(401).json({ success: false, message: "Failure" })
+                        return
+                    }
+                }
+            }
+            else {
+                if (req.query.userId == undefined) {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }   
+        }
+        console.log("\x1b[32m%s\x1b[0m", "<INFO> Breaking a friendship and blocking between " + originUserId + " and " + req.body.userId + "...")
+        if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
+            if (filesystem.existsSync(RBDFpath)) {
+                const stream = filesystem.createReadStream(RBDFpath)
+
+                const rl = readline.createInterface({
+                    input: stream,
+                    crlfDelay: Infinity
+                })
+                for await (const line of rl) {
+                    if (line == "RBDF==") {
+                        verified = true
+                    }
+                    else if (line == "<Friendship Receiver=" + originUserId + " Sender=" + req.body.userId + ">" || line == "<Friendship Receiver=" + req.body.userId + " Sender=" + originUserId + ">") {
+                        replacementtext = line
+                        break
+                    }
+                    else if (line == "<UserBlock Blocked=" + req.body.userId + " Blocker=" + originUserId + ">") {
+                        if (req.headers["requester"] == "Server") {
+                            replacementtext = line
+                            break
+                        }
+                    }
+                }
+                stream.destroy()
+                rl.close()
+                if (verified == true) {
+                    if (replacementtext != "") {
+                        if (replacementtext.startsWith("<Friendship")) {
+                            filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(new RegExp(escapeRegExp(replacementtext + "\r\n"), "g"), "<UserBlock Blocked=" + req.body.userId + " Blocker=" + originUserId + ">\r\n"))
+                        }
+                        else {
+                            filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(new RegExp(escapeRegExp(replacementtext + "\r\n"), "g"), ""))
+                        }
+                    }
+                    else {
+                        filesystem.appendFileSync(RBDFpath, "<UserBlock Blocked=" + req.body.userId + " Blocker=" + originUserId + ">\r\n")
+                    }
+                }
+                else {
+                    res.status(500).end()
+                }
+            }
+            res.status(200).end()
+        }
+        else {
+            res.status(200).end()
+        }
+    }
+})
+
+app.post("/userblock/unblock", async (req, res) => {
+    console.log("\x1b[32m%s\x1b[0m", "<INFO> Breaking a friendship and blocking between " + req.query.firstUserId + " and " + req.query.secondUserId + "...")
+    if (joining) {
+        try {
+            var options = {
+                host: ip,
+                port: 80,
+                path: "/userblock/blockuser",
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Cookie": req.headers["cookie"] != undefined ? req.headers["cookie"] : ""
+                }
+            }
+
+            var req1 = http.request(options, (res1) => {
+                res1.setEncoding("utf-8")
+                var data = ""
+                res1.on("data", (chunk) => {
+                    data += chunk
+                })
+                res1.on("end", () => {
+                    res.setHeader("content-type", "application/json; charset=utf-8")
+                    res.status(res1.statusCode).send(data)
+                })
+            })
+            req1.write(JSON.stringify(req.body))
+            req1.end()
+
+        } catch {
+            res.status(500).end()
+        }
+    }
+    else {
+        var verified = false
+        var replacementtext = ""
+        res.setHeader("content-type", "application/json; charset=utf-8")
+        var originUserId = 0
+        if (req.headers["cookie"] != undefined) {
+            //incase there's other cookies as well
+            if (req.headers["cookie"].includes(';')) {
+                var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+                var match1 = regex1.exec(req.headers["cookie"])
+
+                if (match1 != null && match1.length > 0) {
+                    var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        if (req.query.userId == undefined) {
+                            res.status(401).json({ success: false, message: "Failure" })
+                            return
+                        }
+                    }
+                }
+                else {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }
+            else {
+
+                var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+                var match = regex2.exec(req.headers["cookie"])
+
+                if (match != null && match.length > 0) {
+                    var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        if (req.query.userId == undefined) {
+                            res.status(401).json({ success: false, message: "Failure" })
+                            return
+                        }
+                    }
+                }
+                else {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }
+        }
+        else {
+            if (req.query.userId == undefined) {
+                res.status(401).json({ success: false, message: "Failure" })
+                return
+            }
+        }
+        if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
+            if (filesystem.existsSync(RBDFpath)) {
+                const stream = filesystem.createReadStream(RBDFpath)
+
+                const rl = readline.createInterface({
+                    input: stream,
+                    crlfDelay: Infinity
+                })
+                for await (const line of rl) {
+                    if (line == "RBDF==") {
+                        verified = true
+                    }
+                    else if (line == "<UserBlock Blocked=" + req.body.userId + " Blocker=" + originUserId + ">") {
+                        replacementtext = line
+                        break
+                    }
+                }
+                stream.destroy()
+                rl.close()
+                if (verified == true) {
+                    if (replacementtext != "") {
+                        filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(new RegExp(escapeRegExp(replacementtext + "\r\n"), "g"), ""))
+                    }
+                    else {
+                        res.status(404).json({ success: false })
+                    }
+                }
+                else {
+                    res.status(500).end()
+                }
+            }
+            res.status(200).end()
+        }
+        else {
+            res.status(200).end()
+        }
+    }
+})
+app.get("/userblock/getblockedusers", async (req, res) => {
+    if (joining) {
+        try {
+            var options = {
+                host: ip,
+                port: 80,
+                path: req.originalUrl,
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Cookie": req.headers["cookie"] != undefined ? req.headers["cookie"] : ""
+                }
+            }
+
+            var req1 = http.request(options, (res1) => {
+                res1.setEncoding("utf-8")
+                var data = ""
+                res1.on("data", (chunk) => {
+                    data += chunk
+                })
+                res1.on("end", () => {
+                    res.setHeader("content-type", "application/json; charset=utf-8")
+                    res.status(res1.statusCode).send(data)
+                })
+            })
+            req1.write(JSON.stringify(req.body))
+            req1.end()
+
+        } catch {
+            res.status(500).end()
+        }
+    }
+    else {
+        var verified = false
+        res.setHeader("content-type", "application/json; charset=utf-8")
+       
+        if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
+            if (filesystem.existsSync(RBDFpath)) {
+                var blockedUserIds = []
+                const stream = filesystem.createReadStream(RBDFpath)
+
+                const rl = readline.createInterface({
+                    input: stream,
+                    crlfDelay: Infinity
+                })
+                for await (const line of rl) {
+                    if (line == "RBDF==") {
+                        verified = true
+                    }
+                    else if (line.startsWith("<UserBlock ") && line.endsWith("Blocker=" + req.query.userId + ">")) {
+                        var regex = new RegExp(/<UserBlock Blocked\=(.*?) Blocker=(.*?)>/)
+                        var match = regex.exec(line)
+
+                        if (match != null) {
+                            blockedUserIds.push(match[1])
+                        }
+                    }
+                }
+                stream.destroy()
+                rl.close()
+                if (verified == true) {
+                    res.status(200).json({ success: true, userList: blockedUserIds, total: blockedUserIds.length })
+                }
+                else {
+                    res.status(500).json({ success: false })
+                }
+            }
+            else {
+                res.status(200).json({ success: true, userList: [], total: 0 })
+            }
+        }
+        else {
+            res.status(200).json({ success: true, userList: [], total: 0 })
+        }
+    }
 })
 
 app.get("/universal-app-configuration/v1/behaviors/studio/content", (_, res) => {
@@ -4077,7 +4774,7 @@ app.get("/guac-v2/v1/bundles/studio", (req, res) => {
 
 
 app.post("/v1/avatar/set-avatar", (req, res) => {
-    //custom api for ReBlox
+    //custom api for ReLive
 
     if (joining) {
         try {
@@ -4116,8 +4813,8 @@ app.post("/v1/avatar/set-avatar", (req, res) => {
                     if (isNumeric(req.query.userId)) {
                         if (req.query.username != undefined) memoryUsers.push({ "userId": req.query.userId, "username": decodeURIComponent(req.query.username) })
                         console.log("\x1b[32m%s\x1b[0m", "<INFO> Saving the avatar of " + req.query.userId + " to file...")
-                        if (filesystem.existsSync("./clothes/" + req.query.userId + ".json")) filesystem.unlinkSync("./clothes/" + req.query.userId + ".json")
                         if (filesystem.existsSync("./clothes") == false) filesystem.mkdirSync("./clothes")
+                        if (filesystem.existsSync("./clothes/" + req.query.userId + ".json")) filesystem.unlinkSync("./clothes/" + req.query.userId + ".json")
                         filesystem.writeFileSync("./clothes/" + req.query.userId + ".json", JSON.stringify(req.body))
                         res.status(200).end()
                     }
@@ -5504,7 +6201,7 @@ app.get("/universes/get-universe-places", (req, res) => {
             }
         }
     }
-    res.status(200).send("{\"FinalPage\": true, \"RootPlace\": 1818, \"Places\":[{\"PlaceId\":1818, \"Name\":\"ReBlox Place\"}], \"PageSize\":50}")
+    res.status(200).send("{\"FinalPage\": true, \"RootPlace\": 1818, \"Places\":[{\"PlaceId\":1818, \"Name\":\"ReLive Place\"}], \"PageSize\":50}")
 })
 
 app.get("/v1/universes/:id/places", (req, res) => {
@@ -5573,7 +6270,7 @@ app.get("/v1/games/multiget-place-details", (req, res) => {
                                 }
                             })
                             if (found1 == false) {
-                                edited.push({ placeId: id, name: "ReBlox Place", description: "A place that's on ReBlox", sourceName: "ReBlox Place", sourceDescription: "A place that's on ReBlox", url: "http://www.reblox.zip/" + id + "/ReBlox-Place", builder: username, builderId: userId, hasVerifiedBadge: false, isPlayable: true, reasonProhibited: "None", universeId: 2, universeRootPlaceId: id, price: 0, imageToken: "T_" + id + "_fb22" })
+                                edited.push({ placeId: id, name: "ReLive Place", description: "A place that's on ReLive", sourceName: "ReLive Place", sourceDescription: "A place that's on ReLive", url: "http://www.reblox.zip/" + id + "/ReLive-Place", builder: username, builderId: userId, hasVerifiedBadge: false, isPlayable: true, reasonProhibited: "None", universeId: 2, universeRootPlaceId: id, price: 0, imageToken: "T_" + id + "_fb22" })
                             }
                         }
                     }
@@ -5589,7 +6286,7 @@ app.get("/v1/games/multiget-place-details", (req, res) => {
                         }
                     })
                     if (found1 == false) {
-                        edited.push({ placeId: id, name: "ReBlox Place", description: "A place that's on ReBlox", sourceName: "ReBlox Place", sourceDescription: "A place that's on ReBlox", url: "http://www.reblox.zip/" + id + "/ReBlox-Place", builder: username, builderId: userId, hasVerifiedBadge: false, isPlayable: true, reasonProhibited: "None", universeId: 2, universeRootPlaceId: id, price: 0, imageToken: "T_" + id + "_fb22" })
+                        edited.push({ placeId: id, name: "ReLive Place", description: "A place that's on ReLive", sourceName: "ReLive Place", sourceDescription: "A place that's on ReLive", url: "http://www.reblox.zip/" + id + "/ReLive-Place", builder: username, builderId: userId, hasVerifiedBadge: false, isPlayable: true, reasonProhibited: "None", universeId: 2, universeRootPlaceId: id, price: 0, imageToken: "T_" + id + "_fb22" })
                     }
                 }
             }
@@ -5963,7 +6660,7 @@ app.get("/v2/passwords/current-status", (_, res) => {
 app.get("/alerts/alert-info", (_, res) => {
     res.setHeader("content-type", "application/json; charset=utf-8")
     res.setHeader("cache-control", "no-cache")
-    res.status(200).send("{\"IsVisible\":false, \"Text\":\"Hi! This is the experimental in-app experience of 2022L on ReBlox! lol\", \"LinkText\":\"\", \"LinkUrl\":\"\"}")
+    res.status(200).send("{\"IsVisible\":false, \"Text\":\"Hi! This is the experimental in-app experience of 2022L on ReLive! lol\", \"LinkText\":\"\", \"LinkUrl\":\"\"}")
 })
 
 app.get("/user-agreements/v1/agreements-resolution/App", (_, res) => {
@@ -6105,10 +6802,10 @@ app.get("/v2/universes/:id/places", (req, res) => {
                 return
             }
         })
-        if (found == false) res.status(200).send("{\"previousPageCursor\": null, \"nextPageCursor\": null, \"data\": [{\"maxPlayerCount\": 50, \"socialSlotType\": \"Automatic\", \"customSocialSlotsCount\": 15, \"allowCopying\": false, \"currentSavedVersion\":1,\"isAllGenresAllowed\": null, \"allowedGearTypes\": null, \"created\": \"2021-08-26T22:01:58.237Z\", \"updated\": \"2021-08-26T22:01:58.237Z\", \"id\": 1, \"universeId\": " + req.params.id + ", \"name\": \"ReBlox Place\", \"description\": \"A place on ReBlox\", \"isRootPlace\": true}]}")
+        if (found == false) res.status(200).send("{\"previousPageCursor\": null, \"nextPageCursor\": null, \"data\": [{\"maxPlayerCount\": 50, \"socialSlotType\": \"Automatic\", \"customSocialSlotsCount\": 15, \"allowCopying\": false, \"currentSavedVersion\":1,\"isAllGenresAllowed\": null, \"allowedGearTypes\": null, \"created\": \"2021-08-26T22:01:58.237Z\", \"updated\": \"2021-08-26T22:01:58.237Z\", \"id\": 1, \"universeId\": " + req.params.id + ", \"name\": \"ReLive Place\", \"description\": \"A place on ReLive\", \"isRootPlace\": true}]}")
     }
     else {
-        res.status(200).send("{\"previousPageCursor\": null, \"nextPageCursor\": null, \"data\": [{\"maxPlayerCount\": 50, \"socialSlotType\": \"Automatic\", \"customSocialSlotsCount\": 15, \"allowCopying\": false, \"currentSavedVersion\":1,\"isAllGenresAllowed\": null, \"allowedGearTypes\": null, \"created\": \"2021-08-26T22:01:58.237Z\", \"updated\": \"2021-08-26T22:01:58.237Z\", \"id\": 1, \"universeId\": " + req.params.id + ", \"name\": \"ReBlox Place\", \"description\": \"A place on ReBlox\", \"isRootPlace\": true}]}")
+        res.status(200).send("{\"previousPageCursor\": null, \"nextPageCursor\": null, \"data\": [{\"maxPlayerCount\": 50, \"socialSlotType\": \"Automatic\", \"customSocialSlotsCount\": 15, \"allowCopying\": false, \"currentSavedVersion\":1,\"isAllGenresAllowed\": null, \"allowedGearTypes\": null, \"created\": \"2021-08-26T22:01:58.237Z\", \"updated\": \"2021-08-26T22:01:58.237Z\", \"id\": 1, \"universeId\": " + req.params.id + ", \"name\": \"ReLIve Place\", \"description\": \"A place on ReLive\", \"isRootPlace\": true}]}")
     }
 })
 app.get("/v1/assets/:id/saved-versions", (req, res) => {
@@ -6273,7 +6970,7 @@ app.get("/universes/get-info", (req, res) => {
 
         if (json.length > 0) {
             for (var i = 0; i < json.length; i++) {
-                if (json[i]["universe"]["rootPlaceId"] == req.query.placeId) {
+                if (json[i]["universe"]["rootPlaceId"] == req.query.placeId || json[i]["universe"]["id"] == req.query.universeId) {
                     res.status(200).json({ Name: json[i]["universe"]["name"], Description: json[i]["universe"]["description"], RootPlace: json[i]["universe"]["rootPlaceId"], StudioAccessToApisAllowed: false, CurrentUserHasEditPermissions: false, UniverseAvatarType: "PlayerChoice" })
                     return
                 }
@@ -6286,18 +6983,18 @@ app.get("/universes/get-info", (req, res) => {
 
         if (json.length > 0) {
             for (var i = 0; i < json.length; i++) {
-                if (json[i]["rootPlaceId"] == req.query.placeId) {
+                if (json[i]["rootPlaceId"] == req.query.placeId || json[i]["id"] == req.query.universeId) {
                     res.status(200).json({ Name: json[i]["name"], Description: json[i]["description"], RootPlace: json[i]["rootPlaceId"], StudioAccessToApisAllowed: json[i]["studioAccessToApisAllowed"], CurrentUserHasEditPermissions: true, UniverseAvatarType: "PlayerChoice" })
                     return
                 }
             }
         }
         else {
-            res.status(200).send("{\"Name\":\"ReBlox Place\", \"Description\":\"A ReBlox place launched from the launcher\", \"RootPlace\":1, \"StudioAccessToApisAllowed\":true,\"CurrentUserHasEditPermissions\":true,\"UniverseAvatarType\":\"PlayerChoice\"}")
+            res.status(200).send("{\"Name\":\"ReLive Place\", \"Description\":\"A ReLive place launched from the launcher\", \"RootPlace\":1, \"StudioAccessToApisAllowed\":true,\"CurrentUserHasEditPermissions\":true,\"UniverseAvatarType\":\"PlayerChoice\"}")
             return
         }
     }
-    res.status(200).send("{\"Name\":\"ReBlox Place\", \"Description\":\"A ReBlox place launched from the launcher\", \"RootPlace\":1, \"StudioAccessToApisAllowed\":true,\"CurrentUserHasEditPermissions\":true,\"UniverseAvatarType\":\"PlayerChoice\"}")
+    res.status(200).send("{\"Name\":\"ReLive Place\", \"Description\":\"A ReLive place launched from the launcher\", \"RootPlace\":1, \"StudioAccessToApisAllowed\":true,\"CurrentUserHasEditPermissions\":true,\"UniverseAvatarType\":\"PlayerChoice\"}")
 })
 
 app.get("/Game/LuaWebService/HandleSocialRequest.ashx", async (req, res) => {
@@ -6718,7 +7415,7 @@ app.post("/Game/Badge/AwardBadge.ashx", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
                 filesystem.appendFileSync(RBDFpath, "<Badge userId=" + req.query.UserID + " badgeId=" + req.query.BadgeID + " awardDate=\"" + new Date().toISOString() + "\">\r\n")
             }
         }
@@ -6854,7 +7551,7 @@ app.post("/assets/award-badge", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
                 filesystem.appendFileSync(RBDFpath, "<Badge userId=" + req.query.userId + " badgeId=" + req.query.badgeId + " awardDate=\"" + new Date().toISOString() + "\">\r\n")
             }
         }
@@ -7819,7 +8516,7 @@ app.post("/marketplace/purchase", async (req, res) => {
                     }
                 }
                 else {
-                    filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                    filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
                     filesystem.appendFileSync(RBDFpath, "<OwnedAsset userId=" + userIdfromROBLOSECURITY + " AssetId=" + req.body.productId + ">\r\n")
                 }
                 res.status(200).send("{\"success\": true, \"status\": \"Bought\", \"receipt\": \"" + randomUUID() + "\", \"message\":[]}")
@@ -7865,7 +8562,7 @@ app.get("/v1/name-description/games/:id", (req, res) => {
                 })
             }
             else {
-                res.status(200).send("{\"data\": [{\"name\":\"ReBlox Place\", \"description\":\"\", \"updateType\": null, \"languageCode\": \"en\"}]}")
+                res.status(200).send("{\"data\": [{\"name\":\"ReLive Place\", \"description\":\"\", \"updateType\": null, \"languageCode\": \"en\"}]}")
             }
         }
 
@@ -7883,10 +8580,10 @@ app.get("/v1/name-description/games/:id", (req, res) => {
                     })
                 }
                 else {
-                    res.status(200).send("{\"data\": [{\"name\":\"ReBlox Place\", \"description\":\"\", \"updateType\": null, \"languageCode\": \"en\"}]}")
+                    res.status(200).send("{\"data\": [{\"name\":\"ReLive Place\", \"description\":\"\", \"updateType\": null, \"languageCode\": \"en\"}]}")
                 }
             }
-            if (found == false) res.status(200).send("{\"data\": [{\"name\":\"ReBlox Place\", \"description\":\"\", \"updateType\": null, \"languageCode\": \"en\"}]}")
+            if (found == false) res.status(200).send("{\"data\": [{\"name\":\"ReLive Place\", \"description\":\"\", \"updateType\": null, \"languageCode\": \"en\"}]}")
         }
     }
     else {
@@ -7951,70 +8648,106 @@ app.get("/pe", (_, res) => {
 })
 
 app.post("/studio/pbe", (_, res) => {
-    res.status(200).end()
+    res.setHeader("content-type", "application/json; charset=utf-8")
+    res.status(200).send("{}")
 })
 
 app.post("/client/pbe", (_, res) => {
-    res.status(200).end()
+    res.setHeader("content-type", "application/json; charset=utf-8")
+    res.status(200).send("{}")
 })
 
 app.post("/v1.1/Counters/:count", (_, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
     res.status(200).send("{}")
 })
 
 app.post("/v1.0/SequenceStatistics/:stat", (_, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
     res.status(200).send("{}")
 })
 
 app.post("/v1.0/MultiIncrement", (_, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
     res.status(200).send("{}")
 })
 
 app.get("/ide/welcome", (_, res) => {
-    res.status(200).send("<!DOCTYPE html><body><pre>This studio experience is brought to you by [REDACTED]</pre></body>")
+    if (filesystem.existsSync("./static/welcome.html")) {
+        res.status(200).send(filesystem.readFileSync("./static/welcome.html", "utf8"));
+    }
+    else {
+        res.status(200).send("<!DOCTYPE html><body><pre>This studio experience is brought to you by [REDACTED]</pre></body>")
+    }
 })
 app.get("/Setting/QuietGet/ClientSharedSettings/", (_, res) => {
     res.setHeader("content-type", "application/json; charset=utf-8")
     res.status(200).send("{ \"StatsGatheringScriptUrl\": \"\", \"DFFlagLogAutoCamelCaseFixes\": \"True\" }")
 })
 app.get("/login/RequestAuth.ashx", (_, res) => {
-    res.status(200).send("https://www.reblox.zip/Login/Negotiate.ashx?suggest=0")
+    if (userId > 0) {
+        res.status(200).send("https://www.reblox.zip/Login/Negotiate.ashx?suggest=SomeTicketThatDoesntCrash")
+    }
+    else {
+        res.status(403).send("unauthenticated")
+    }
+
 })
 
 app.get("/Login/Negotiate.ashx", (_, res) => {
-    res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
-    res.setHeader("strict-transport-security", "max-age=31536000")
-    if (debuglevel == 2 && verbose == true) {
-        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+    if (userId > 0) {
+        res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
+        res.setHeader("strict-transport-security", "max-age=31536000")
+        if (debuglevel == 2 && verbose == true) {
+            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+        }
+        res.status(200).end()
     }
-    res.status(200).end()
+    else {
+        res.status(403).send("invalid ticket")
+    }
 })
 
 app.post("/Login/Negotiate.ashx", (_, res) => {
-    res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
-    res.setHeader("strict-transport-security", "max-age=31536000")
-    if (debuglevel == 2 && verbose == true) {
-        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+    if (userId > 0) {
+        res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
+        res.setHeader("strict-transport-security", "max-age=31536000")
+        if (debuglevel == 2 && verbose == true) {
+            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+        }
+        res.status(200).end()
     }
-    res.status(200).end()
+    else {
+        res.status(403).send("invalid ticket")
+    }
 })
 
 app.get("/auth/negotiate", (_, res) => {
-    res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
-    res.setHeader("strict-transport-security", "max-age=31536000")
-    if (debuglevel == 2 && verbose == true) {
-        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+    if (userId > 0) {
+        res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
+        res.setHeader("strict-transport-security", "max-age=31536000")
+        if (debuglevel == 2 && verbose == true) {
+            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+        }
+        res.status(200).end()
     }
-    res.status(200).end()
+    else {
+        res.status(403).send("invalid ticket")
+    }
 })
 
 app.post("/auth/negotiate", (_, res) => {
-    res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; samesite=lax")
-    res.setHeader("strict-transport-security", "max-age=31536000")
-    if (debuglevel == 2 && verbose == true) {
-        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+    if (userId > 0) {
+        res.setHeader("set-cookie", ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_" + jwt.sign({ "username": username, "userid": userId }, secretKey, { algorithm: "HS256" }) + "; domain=.reblox.zip; path=/; expires=Tue, 10 Mar 2889 07:28:00 GMT; samesite=lax")
+        res.setHeader("strict-transport-security", "max-age=31536000")
+        if (debuglevel == 2 && verbose == true) {
+            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sent the client the ROBLOSECURITY cookie with the fake value with the expires date set to March 10, 2889")
+        }
+        res.status(200).end()
     }
-    res.status(200).end()
+    else {
+        res.status(403).send("invalid ticket")
+    }
 })
 
 app.post("/auth/invalidate", (_, res) => {
@@ -8031,7 +8764,7 @@ app.post("/Game/MachineConfiguration.ashx", (_, res) => {
 
 app.post("/game/validate-machine", (_, res) => {
     res.setHeader("content-type", "application/json; charset=utf-8")
-    res.status(200).send("{ \"success\": true, \"message\": \"\" }")
+    res.status(200).json({success: true, message: ""})
 })
 
 app.get("/universes/validate-place-join", (_, res) => {
@@ -8148,7 +8881,7 @@ app.get("/marketplace/game-pass-product-info", (req, res) => {
         })
         if (sent) return
         if (isNumeric(req.query.gamePassId)) {
-            res.status(200).send("{\"TargetId\":" + req.query.gamePassId + ",\"ProductType\":\"Game Pass\", \"AssetId\":" + req.query.gamePassId + ", \"ProductId\": " + req.query.gamePassId + ", \"Name\":\"ReBlox Stub Gamepass\", \"Description\":\"Get this for free blud\", \"AssetTypeId\":0,\"Creator\":{\"Id\":" + userId + ",\"Name\":\"" + username + "\",\"CreatorType\":\"User\"},\"IconImageAssetId\":133293265,\"Created\":\"2020-11-15T01:40:49.473Z\",\"Updated\":\"2020-11-15T18:51:09.11Z\", \"PriceInRobux\":0,\"PriceInTickets\":null,\"Sales\":0,\"IsNew\":false,\"IsForSale\":true,\"IsPublicDomain\":false,\"IsLimited\":false,\"IsLimitedUnique\":false,\"Remaining\":null,\"MinimumMembershipLevel\":0,\"ContentRatingTypeId\":0}")
+            res.status(200).send("{\"TargetId\":" + req.query.gamePassId + ",\"ProductType\":\"Game Pass\", \"AssetId\":" + req.query.gamePassId + ", \"ProductId\": " + req.query.gamePassId + ", \"Name\":\"ReLive Stub Gamepass\", \"Description\":\"Get this for free blud\", \"AssetTypeId\":0,\"Creator\":{\"Id\":" + userId + ",\"Name\":\"" + username + "\",\"CreatorType\":\"User\"},\"IconImageAssetId\":133293265,\"Created\":\"2020-11-15T01:40:49.473Z\",\"Updated\":\"2020-11-15T18:51:09.11Z\", \"PriceInRobux\":0,\"PriceInTickets\":null,\"Sales\":0,\"IsNew\":false,\"IsForSale\":true,\"IsPublicDomain\":false,\"IsLimited\":false,\"IsLimitedUnique\":false,\"Remaining\":null,\"MinimumMembershipLevel\":0,\"ContentRatingTypeId\":0}")
         }
         else {
             res.status(404).send("{\"errors\":[{\"code\":404,\"Message\":\"NotFound\"}]")
@@ -8156,7 +8889,7 @@ app.get("/marketplace/game-pass-product-info", (req, res) => {
     }
     else {
         if (isNumeric(req.query.gamePassId)) {
-            res.status(200).send("{\"TargetId\":" + req.query.gamePassId + ",\"ProductType\":\"Game Pass\", \"AssetId\":" + req.query.gamePassId + ", \"ProductId\": " + req.query.gamePassId + ", \"Name\":\"ReBlox Stub Gamepass\", \"Description\":\"Get this for free blud\", \"AssetTypeId\":0,\"Creator\":{\"Id\":" + userId + ",\"Name\":\"" + username + "\",\"CreatorType\":\"User\"},\"IconImageAssetId\":133293265,\"Created\":\"2020-11-15T01:40:49.473Z\",\"Updated\":\"2020-11-15T18:51:09.11Z\", \"PriceInRobux\":0,\"PriceInTickets\":null,\"Sales\":0,\"IsNew\":false,\"IsForSale\":true,\"IsPublicDomain\":false,\"IsLimited\":false,\"IsLimitedUnique\":false,\"Remaining\":null,\"MinimumMembershipLevel\":0,\"ContentRatingTypeId\":0}")
+            res.status(200).send("{\"TargetId\":" + req.query.gamePassId + ",\"ProductType\":\"Game Pass\", \"AssetId\":" + req.query.gamePassId + ", \"ProductId\": " + req.query.gamePassId + ", \"Name\":\"ReLive Stub Gamepass\", \"Description\":\"Get this for free blud\", \"AssetTypeId\":0,\"Creator\":{\"Id\":" + userId + ",\"Name\":\"" + username + "\",\"CreatorType\":\"User\"},\"IconImageAssetId\":133293265,\"Created\":\"2020-11-15T01:40:49.473Z\",\"Updated\":\"2020-11-15T18:51:09.11Z\", \"PriceInRobux\":0,\"PriceInTickets\":null,\"Sales\":0,\"IsNew\":false,\"IsForSale\":true,\"IsPublicDomain\":false,\"IsLimited\":false,\"IsLimitedUnique\":false,\"Remaining\":null,\"MinimumMembershipLevel\":0,\"ContentRatingTypeId\":0}")
         }
         else {
             res.status(404).send("{\"errors\":[{\"code\":404,\"Message\":\"NotFound\"}]")
@@ -8379,12 +9112,22 @@ app.get("/v1/universes/:id", (req, res) => {
 
 app.get("/My/Places.aspx", (_, res) => {
     //STUB
-    res.status(200).send("<!DOCTYPE html><body><pre>This studio experience is brought to you by [REDACTED]</pre></body>")
+    if (filesystem.existsSync("./static/welcome.html")) {
+        res.status(200).send(filesystem.readFileSync("./static/welcome.html", "utf8"));
+    }
+    else {
+        res.status(200).send("<!DOCTYPE html><body><pre>This studio experience is brought to you by [REDACTED]</pre></body>")
+    }
 })
 
 app.get("/My/Places.aspx&version=:version", (_, res) => {
     //STUB
-    res.status(200).send("<!DOCTYPE html><body><pre>This studio experience is brought to you by [REDACTED]</pre></body>")
+    if (filesystem.existsSync("./static/welcome.html")) {
+        res.status(200).send(filesystem.readFileSync("./static/welcome.html", "utf8"));
+    }
+    else {
+        res.status(200).send("<!DOCTYPE html><body><pre>This studio experience is brought to you by [REDACTED]</pre></body>")
+    }
 })
 
 app.get("/IDE/images/:file", (req, res) => {
@@ -8407,6 +9150,7 @@ app.get("/IDE/scripts/:file", (req, res) => {
 
     if (pathcheck.startsWith(__dirname)) {
         if (filesystem.existsSync("./static/scripts/" + req.params.file)) {
+            res.setHeader("content-type", "text/javascript")
             res.status(200).send(filesystem.readFileSync("./static/scripts/" + req.params.file))
         }
         else {
@@ -8475,6 +9219,15 @@ app.get("/v1/settings/universe/:id", (_, res) => {
     res.status(200).send("{\"isUniverseEnabledForVoice\": false, \"isUniverseEnabledForAvatarVideo\": false, \"isChatGroupsApiEnabled\": false}") //STUB
 })
 
+app.post("/presence/register-game-presence", (_, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
+    res.status(200).send("{}")
+})
+
+app.post("/presence/register-absence", (_, res) => {
+    res.setHeader("content-type", "application/json; charset=utf-8")
+    res.status(200).send("{}")
+})
 app.post("/v1/presence/users", (_, res) => {
     res.setHeader("content-type", "application/json; charset=utf-8")
     res.status(200).send("{\"userPresences\": []}")
@@ -8567,7 +9320,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                 if (game["id"] == req.query.universeId) {
                     found = true
                     if (filesystem.existsSync("./icons/" + game["rootPlaceId"] + ".png")) {
-                        res.status(200).send("[{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}]")
+                        res.status(200).send("[{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["rootPlaceId"] + "&width=700&height=700&fmt=png\", \"Final\": true}]")
                     }
                     else {
                         res.status(200).send("[{\"Url\": \"http://reblox.zip/v1/asset/?id=133293265\", \"Final\": true}]")
@@ -8596,7 +9349,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                             if (game["id"] == req.query.universeId[i]) {
                                 if (filesystem.existsSync("./icons/" + game["rootPlaceId"] + ".png")) {
                                     found = true
-                                    complete += "{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}"
+                                    complete += "{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["rootPlaceId"] + "&width=512&height=512fmt=png\", \"Final\": true}"
                                 }
                                 return
                             }
@@ -8609,7 +9362,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                                 json1.forEach((game) => {
                                     if (game["universe"]["id"] == req.query.universeId[i]) {
                                         found1 = true
-                                        complete += "{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["universe"]["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}"
+                                        complete += "{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["universe"]["rootPlaceId"] + "&width=512&height=512&fmt=png\", \"Final\": true}"
                                         return
                                     }
                                 })
@@ -8630,7 +9383,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                             json1.forEach((game) => {
                                 if (game["universe"]["id"] == req.query.universeId[i]) {
                                     found1 = true
-                                    complete += "{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["universe"]["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}"
+                                    complete += "{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["universe"]["rootPlaceId"] + "&width=512&height=512&fmt=png\", \"Final\": true}"
                                     return
                                 }
                             })
@@ -8651,7 +9404,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                             if (game["id"] == req.query.universeId[i]) {
                                 if (filesystem.existsSync("./icons/" + game["rootPlaceId"] + ".png")) {
                                     found = true
-                                    complete += "{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}, "
+                                    complete += "{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["rootPlaceId"] + "&width=512&height=512&fmt=png\", \"Final\": true}, "
                                 }
                                 return
                             }
@@ -8664,7 +9417,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                                 json1.forEach((game) => {
                                     if (game["universe"]["id"] == req.query.universeId[i]) {
                                         found1 = true
-                                        complete += "{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["universe"]["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}, "
+                                        complete += "{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["universe"]["rootPlaceId"] + "&width=512&height=512&fmt=png\", \"Final\": true}, "
                                         return
                                     }
                                 })
@@ -8685,7 +9438,7 @@ app.get("/asset-gameicon/multiget", (req, res) => {
                             json1.forEach((game) => {
                                 if (game["universe"]["id"] == req.query.universeId[i]) {
                                     found1 = true
-                                    complete += "{\"Url\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["universe"]["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"Final\": true}, "
+                                    complete += "{\"Url\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx?assetId=" + game["universe"]["rootPlaceId"] + "&width=512&height=512&fmt=png\", \"Final\": true}, "
                                     return
                                 }
                             })
@@ -9195,6 +9948,158 @@ app.get("/Friend/AreFriends", async (req, res) => {
     }
 })
 
+app.post("/user/accept-friend-request", async (req, res) => {
+    var originUserId = 0
+    if (req.headers["cookie"] != undefined) {
+        //incase there's other cookies as well
+        if (req.headers["cookie"].includes(';')) {
+            var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+            var match1 = regex1.exec(req.headers["cookie"])
+
+            if (match1 != null && match1.length > 0) {
+                var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                if (typeof (extractedUserId) == "number") {
+                    originUserId = parseInt(extractedUserId)
+                }
+                else {
+                    res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                    return
+                }
+            }
+        }
+        else {
+
+            var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+            var match = regex2.exec(req.headers["cookie"])
+
+            if (match != null && match.length > 0) {
+                var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                if (typeof (extractedUserId) == "number") {
+                    originUserId = parseInt(extractedUserId)
+                }
+                else {
+                    res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+                    return
+                }
+            }
+        }
+    }
+    else {
+        res.status(401).json({ errors: [{ code: 9002, subcode: 0, message: "Authentication token is missing" }] })
+        return
+    }
+    console.log("\x1b[32m%s\x1b[0m", "<INFO> Creating a friendship for " + originUserId + " and " + req.body.requesterUserId + "...")
+    if (joining) {
+        try {
+            var options = {
+                host: ip,
+                port: 80,
+                path: "/user/accept-friend-request",
+                method: "POST",
+                headers: {
+                    "Cookie": req.headers["cookie"]
+                }
+            }
+
+            var req1 = http.request(options, (res1) => {
+                res1.setEncoding("utf-8")
+                var data = ""
+                res1.on("data", (chunk) => {
+                    data += chunk
+                })
+                res1.on("end", () => {
+                    res.setHeader("content-type", "application/json; charset=utf-8")
+                    res.status(res1.statusCode).send(data)
+                })
+            })
+            req1.write(JSON.stringify(req.body))
+            req1.end()
+
+        } catch {
+            res.status(500).end()
+        }
+    }
+    else {
+        var verified = false
+        var replacementtext = ""
+        var firstUserIdInfo = false
+        var secondUserIdInfo = false
+        res.setHeader("content-type", "application/json; charset=utf-8")
+        if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
+            if (filesystem.existsSync(RBDFpath)) {
+                const stream = filesystem.createReadStream(RBDFpath)
+
+                const rl = readline.createInterface({
+                    input: stream,
+                    crlfDelay: Infinity
+                })
+
+                for await (const line of rl) {
+                    if (line == "RBDF==") {
+                        verified = true
+                    }
+                    else if (line == "<Friendship Receiver=" + originUserId + " Sender=" + req.body["requesterUserId"] + ">" || line == "<Friendship Receiver=" + req.body["requesterUserId"] + " Sender=" + originUserId + ">") {
+                        replacementtext = line
+                    }
+                    else if (line.startsWith("<PlayerInformation UserId=" + originUserId + " ")) {
+                        firstUserIdInfo = true
+                    }
+                    else if (line.startsWith("<PlayerInformation UserId=" + req.body["requesterUserId"] + " ")) {
+                        secondUserIdInfo = true
+                    }
+                }
+                stream.destroy()
+                rl.close()
+                if (verified == true) {
+                    if (replacementtext != "") {
+                        //do nothing
+                    }
+                    else {
+                        filesystem.appendFileSync(RBDFpath, "<Friendship Receiver=" + originUserId + " Sender=" + req.body["requesterUserId"] + ">\r\n")
+                        if (originUserId != userId && firstUserIdInfo == false) {
+                            getUsernameFromMemory(originUserId).then(usernameResult => {
+                                filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + originUserId + " Username=" + usernameResult + ">\r\n")
+                            })
+                        }
+                        if (req.body["requesterUserId"] != userId && secondUserIdInfo == false) {
+                            getUsernameFromMemory(req.body["requesterUserId"]).then(usernameResult => {
+                                filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.body["requesterUserId"] + " Username=" + usernameResult + ">\r\n")
+                            })
+                        }
+
+                    }
+
+                }
+                else {
+                    res.status(500).end()
+                    return
+                }
+            }
+            else {
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.appendFileSync(RBDFpath, "<Friendship Receiver=" + originUserId + " Sender=" + req.body["requesterUserId"] + ">\r\n")
+                if (originUserId != userId) {
+                    getUsernameFromMemory(originUserId).then(usernameResult => {
+                        filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + originUserId + " Username=" + usernameResult + ">\r\n")
+                    })
+                }
+                if (req.body["requesterUserId"] != userId) {
+                    getUsernameFromMemory(req.body["requesterUserId"]).then(usernameResult => {
+                        filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.body["requesterUserId"] + " Username=" + usernameResult + ">\r\n")
+                    })
+                }
+            }
+            res.status(200).json({ success: true, message: "Success" })
+        }
+        else {
+            res.status(200).json({ success: true, message: "Success" })
+        }
+    }
+})
+
 app.post("/Game/CreateFriend", async (req, res) => {
     console.log("\x1b[32m%s\x1b[0m", "<INFO> Creating a friendship for " + req.query.firstUserId + " and " + req.query.secondUserId + "...")
     if (joining) {
@@ -9230,6 +10135,8 @@ app.post("/Game/CreateFriend", async (req, res) => {
     else {
         var verified = false
         var replacementtext = ""
+        var firstUserIdInfo = false
+        var secondUserIdInfo = false
         res.setHeader("content-type", "application/json; charset=utf-8")
         if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
             if (filesystem.existsSync(RBDFpath)) {
@@ -9246,7 +10153,12 @@ app.post("/Game/CreateFriend", async (req, res) => {
                     }
                     else if (line == "<Friendship Receiver=" + req.query.firstUserId + " Sender=" + req.query.secondUserId + ">" || line == "<Friendship Receiver=" + req.query.secondUserId + " Sender=" + req.query.firstUserId + ">") {
                         replacementtext = line
-                        break
+                    }
+                    else if (line.startsWith("<PlayerInformation UserId=" + req.query.firstUserId + " ")) {
+                        firstUserIdInfo = true
+                    }
+                    else if (line.startsWith("<PlayerInformation UserId=" + req.query.secondUserId + " ")) {
+                        secondUserIdInfo = true
                     }
                 }
                 stream.destroy()
@@ -9257,13 +10169,16 @@ app.post("/Game/CreateFriend", async (req, res) => {
                     }
                     else {
                         filesystem.appendFileSync(RBDFpath, "<Friendship Receiver=" + req.query.firstUserId + " Sender=" + req.query.secondUserId + ">\r\n")
-                        if (req.query.firstUserId != userId) {
-                            filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + getUsernameFromMemory(req.query.firstUserId) + ">\r\n")
+                        if (req.query.firstUserId != userId && firstUserIdInfo == false) {
+                            getUsernameFromMemory(req.query.firstUserId).then(usernameResult => {
+                                filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + usernameResult + ">\r\n")
+                            })
                         }
-                        if (req.query.secondUserId != userId) {
-                            filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + getUsernameFromMemory(req.query.secondUserId) + ">\r\n")
+                        if (req.query.secondUserId != userId && secondUserIdInfo == false) {
+                            getUsernameFromMemory(req.query.secondUserId).then(usernameResult => {
+                                filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + usernameResult + ">\r\n")
+                            })
                         }
-
                     }
 
                 }
@@ -9273,13 +10188,17 @@ app.post("/Game/CreateFriend", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
                 filesystem.appendFileSync(RBDFpath, "<Friendship Receiver=" + req.query.firstUserId + " Sender=" + req.query.secondUserId + ">\r\n")
                 if (req.query.firstUserId != userId) {
-                    filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + getUsernameFromMemory(req.query.firstUserId) + ">\r\n")
+                    getUsernameFromMemory(req.query.firstUserId).then(usernameResult => {
+                        filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + usernameResult + ">\r\n")
+                    })
                 }
                 if (req.query.secondUserId != userId) {
-                    filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + getUsernameFromMemory(req.query.secondUserId) + ">\r\n")
+                    getUsernameFromMemory(req.query.secondUserId).then(usernameResult => {
+                        filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + usernameResult + ">\r\n")
+                    })
                 }
             }
             res.status(200).end()
@@ -9477,6 +10396,8 @@ app.post("/Friend/CreateFriend", async (req, res) => {
     else {
         var verified = false
         var replacementtext = ""
+        var firstUserIdInfo = false
+        var secondUserIdInfo = false
         res.setHeader("content-type", "application/json; charset=utf-8")
         if (enableFriendships == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
             if (filesystem.existsSync(RBDFpath)) {
@@ -9493,7 +10414,12 @@ app.post("/Friend/CreateFriend", async (req, res) => {
                     }
                     else if (line == "<Friendship Receiver=" + req.query.firstUserId + " Sender=" + req.query.secondUserId + ">" || line == "<Friendship Receiver=" + req.query.secondUserId + " Sender=" + req.query.firstUserId + ">") {
                         replacementtext = line
-                        break
+                    }
+                    else if (line.startsWith("<PlayerInformation UserId=" + req.query.firstUserId + " ")) {
+                        firstUserIdInfo = true
+                    }
+                    else if (line.startsWith("<PlayerInformation UserId=" + req.query.secondUserId + " ")) {
+                        secondUserIdInfo = true
                     }
                 }
                 stream.destroy()
@@ -9504,11 +10430,15 @@ app.post("/Friend/CreateFriend", async (req, res) => {
                     }
                     else {
                         filesystem.appendFileSync(RBDFpath, "<Friendship Receiver=" + req.query.firstUserId + " Sender=" + req.query.secondUserId + ">\r\n")
-                        if (req.query.firstUserId != userId) {
-                            filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + getUsernameFromMemory(req.query.firstUserId) + ">\r\n")
+                        if (req.query.firstUserId != userId && firstUserIdInfo == false) {
+                            getUsernameFromMemory(req.query.firstUserId).then(usernameResult => {
+                                filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + usernameResult + ">\r\n")
+                            })
                         }
-                        if (req.query.secondUserId != userId) {
-                            filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + getUsernameFromMemory(req.query.secondUserId) + ">\r\n")
+                        if (req.query.secondUserId != userId && secondUserIdInfo == false) {
+                            getUsernameFromMemory(req.query.secondUserId).then(usernameResult => {
+                                filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + usernameResult + ">\r\n")
+                            })
                         }
                     }
 
@@ -9519,13 +10449,17 @@ app.post("/Friend/CreateFriend", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
                 filesystem.appendFileSync(RBDFpath, "<Friendship Receiver=" + req.query.firstUserId + " Sender=" + req.query.secondUserId + ">\r\n")
                 if (req.query.firstUserId != userId) {
-                    filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + getUsernameFromMemory(req.query.firstUserId) + ">\r\n")
+                    getUsernameFromMemory(req.query.firstUserId).then(usernameResult => {
+                        filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.firstUserId + " Username=" + usernameResult + ">\r\n")
+                    })
                 }
                 if (req.query.secondUserId != userId) {
-                    filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + getUsernameFromMemory(req.query.secondUserId) + ">\r\n")
+                    getUsernameFromMemory(req.query.secondUserId).then(usernameResult => {
+                        filesystem.appendFileSync(RBDFpath, "<PlayerInformation UserId=" + req.query.secondUserId + " Username=" + usernameResult + ">\r\n")
+                    })
                 }
             }
             res.status(200).end()
@@ -9538,9 +10472,13 @@ app.post("/Friend/CreateFriend", async (req, res) => {
 
 function changeROBLOSECURITYOnLauncher(roblosecurityedit) {
     if (allowTCPLauncher) {
-        const { Socket } = require("net")
-
-        const client = new Socket()
+        var client
+        if (disableTCPAuth == true) {
+            client = new Socket()
+        }
+        else {
+            client = new LauncherSocket()
+        }
 
         var options = {
             host: "127.0.0.1",
@@ -10051,10 +10989,10 @@ app.post("/v1/persistence/:type", async (req, res) => {
                 rl.close()
                 if (verified == true) {
                     if (replacementtext != "") {
-                        filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(replacementtext, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.params.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body + "\">"))
+                        filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(replacementtext, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.params.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.replace(new RegExp("\0", "g"), "") + "\">"))
                     }
                     else {
-                        filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.params.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body + "\">\r\n")
+                        filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.params.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.replace(new RegExp("\0", "g"), "") + "\">\r\n")
                     }
 
                 }
@@ -10063,8 +11001,8 @@ app.post("/v1/persistence/:type", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
-                filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.params.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body + "\">\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.params.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.replace(new RegExp("\0", "g"), "") + "\">\r\n")
             }
             res.status(200).send("{\"usn\":\"0.0.0.01\"}") //STUB
         }
@@ -10136,10 +11074,10 @@ app.post("/persistence/set", async (req, res) => {
                 rl.close()
                 if (verified == true) {
                     if (replacementtext != "") {
-                        filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(replacementtext, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.query.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.value + "\">"))
+                        filesystem.writeFileSync(RBDFpath, filesystem.readFileSync(RBDFpath, "utf-8").replace(replacementtext, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.query.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.value.replace(new RegExp("\0", "g"), "") + "\">"))
                     }
                     else {
-                        filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.query.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.value + "\">\r\n")
+                        filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.query.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.value.replace(new RegExp("\0", "g"), "") + "\">\r\n")
                     }
 
                 }
@@ -10148,8 +11086,8 @@ app.post("/persistence/set", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
-                filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.query.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.value + "\">\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.appendFileSync(RBDFpath, "<DataStore Key=\"" + req.query.target + "\" Scope=" + req.query.scope + " Type=" + req.query.type + " DataStoreName=\"" + req.query.key + "\" Value=\"" + req.body.value.replace(new RegExp("\0", "g"), "") + "\">\r\n")
             }
             res.status(200).send("{\"data\":{\"value\":\"" + req.body.value.slice(1).slice(0, -1).replace(new RegExp("\\\\", "g"), "\\\\").replace(new RegExp("\"", "g"), "\\\"") + "\"}}")
         }
@@ -10197,20 +11135,7 @@ app.post("/persistence/setblob.ashx", trueRaw, async (req, res) => {
                     ready = true
                 })
             }
-            assetPackList.forEach((pathAsset) => {
-                if (filesystem.existsSync(pathAsset + "/" + req.query.placeid + ".rbxl")) {
-                    getMD5FileHash(pathAsset + "/" + req.query.placeid + ".rbxl").then((result) => {
-                        hash = result
-                        ready = true
-                    })
-                }
-                else if (filesystem.existsSync(pathAsset + "/" + req.query.placeid + ".rbxlx")) {
-                    getMD5FileHash(pathAsset + "/" + req.query.placeid + ".rbxlx").then((result) => {
-                        hash = result
-                        ready = true
-                    })
-                }
-            })
+
             ready = true
             while (ready == false) {
                 //do nothing
@@ -10249,7 +11174,7 @@ app.post("/persistence/setblob.ashx", trueRaw, async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
                 filesystem.appendFileSync(RBDFpath, "<DataPersistence userId=" + req.query.userid + " placeId=" + req.query.placeid + hash + " table=\"" + zlib.gzipSync(Buffer.from(data, "utf8")).toString("base64") + "\">\r\n")
             }
             res.status(200).end()
@@ -10289,20 +11214,7 @@ app.get("/persistence/getbloburl.ashx", async (req, res) => {
                 ready = true
             })
         }
-        assetPackList.forEach((pathAsset) => {
-            if (filesystem.existsSync(pathAsset + "/" + req.query.placeid + ".rbxl")) {
-                getMD5FileHash(pathAsset + "/" + req.query.placeid + ".rbxl").then((result) => {
-                    hash = result
-                    ready = true
-                })
-            }
-            else if (filesystem.existsSync(pathAsset + "/" + req.query.placeid + ".rbxlx")) {
-                getMD5FileHash(pathAsset + "/" + req.query.placeid + ".rbxlx").then((result) => {
-                    hash = result
-                    ready = true
-                })
-            }
-        })
+
         ready = true
 
         while (ready == false) {
@@ -10829,10 +11741,11 @@ app.post("/user/follow", async (req, res) => {
             var options = {
                 host: ip,
                 port: 80,
-                path: "/user/follow?userId=" + userId,
+                path: "/user/follow",
                 method: "POST",
                 headers: {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Cookie": req.headers["cookie"] != undefined ? req.headers["cookie"] : ""
                 }
             }
 
@@ -10856,6 +11769,67 @@ app.post("/user/follow", async (req, res) => {
     else {
         var verified = false
         var isFollowing = false
+        var originUserId = 0
+        if (req.headers["cookie"] != undefined) {
+            //incase there's other cookies as well
+            if (req.headers["cookie"].includes(';')) {
+                var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+                var match1 = regex1.exec(req.headers["cookie"])
+
+                if (match1 != null && match1.length > 0) {
+                    var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        if (req.query.userId == undefined) {
+                            res.status(401).json({ success: false, message: "Failure" })
+                            return
+                        }
+                    }
+                }
+                else {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }
+            else {
+
+                var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+                var match = regex2.exec(req.headers["cookie"])
+
+                if (match != null && match.length > 0) {
+                    var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        if (req.query.userId == undefined) {
+                            res.status(401).json({ success: false, message: "Failure" })
+                            return
+                        }
+                    }
+                }
+                else {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }
+        }
+        else {
+            if (req.query.userId == undefined) {
+                res.status(401).json({ success: false, message: "Failure" })
+                return
+            }
+        }
+
+        if ((typeof (req.body.followedUserId) == "string" && isNumeric(req.body.followedUserId) == false )) {
+            res.status(400).json({ success: false, message: "Invalid followerUserId" })
+            return
+        }
         if (enableFollow == true && RBDFpath != "" && RBDFpath.endsWith(".rbdf")) {
             if (filesystem.existsSync(RBDFpath)) {
                 const stream = filesystem.createReadStream(RBDFpath)
@@ -10869,7 +11843,7 @@ app.post("/user/follow", async (req, res) => {
                     if (line == "RBDF==") {
                         verified = true
                     }
-                    else if (line.trim() == "<Following userId=" + ((req.query.userId != undefined) ? req.query.userId : userId) + " followerUserId=" + req.body.followedUserId + ">") {
+                    else if (line.trim() == "<Following userId=" + originUserId + " followerUserId=" + req.body.followedUserId + ">") {
                         isFollowing = true
                         break
                     }
@@ -10878,8 +11852,8 @@ app.post("/user/follow", async (req, res) => {
                 rl.close()
                 if (verified == true) {
                     if (isFollowing == false) {
-                        if (req.query.userId != undefined) {
-                            filesystem.appendFileSync(RBDFpath, "<Following userId=" + req.query.userId + " followerUserId=" + req.body.followedUserId + ">\r\n")
+                        if (originUserId != undefined) {
+                            filesystem.appendFileSync(RBDFpath, "<Following userId=" + originUserId + " followerUserId=" + req.body.followedUserId + ">\r\n")
                         }
                         else {
                             filesystem.appendFileSync(RBDFpath, "<Following userId=" + userId + " followerUserId=" + req.body.followedUserId + ">\r\n")
@@ -10892,18 +11866,18 @@ app.post("/user/follow", async (req, res) => {
                 }
             }
             else {
-                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReBlox Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
-                if (req.query.userId != undefined) {
-                    filesystem.appendFileSync(RBDFpath, "<Following userId=" + req.query.userId + " followerUserId=" + req.body.followedUserId + ">\r\n")
+                filesystem.writeFileSync(RBDFpath, "RBDF==\r\n--This is a ReLive Datastore File! This is important if you want to save your datastore/badges/followers!\r\n\r\n")
+                if (originUserId != undefined) {
+                    filesystem.appendFileSync(RBDFpath, "<Following userId=" + originUserId + " followerUserId=" + req.body.followedUserId + ">\r\n")
                 }
                 else {
                     filesystem.appendFileSync(RBDFpath, "<Following userId=" + userId + " followerUserId=" + req.body.followedUserId + ">\r\n")
                 }
             }
-            res.status(200).send("{\"success\":true, \"message\": \"Success\"}")
+            res.status(200).json({ success: true, message: "Success" })
         }
         else {
-            res.status(200).send("{\"success\":true, \"message\": \"Success\"}")
+            res.status(200).json({ success: true, message: "Success" })
         }
     }
 })
@@ -11023,8 +11997,11 @@ app.get("/user/get-friendship-count", async (req, res) => {
             var options = {
                 host: ip,
                 port: 80,
-                path: "/user/get-friendship-count?userId=" + req.query.userId,
-                method: "GET"
+                path: "/user/get-friendship-count" + (req.query.userId != undefined ? "?userId=" + req.query.userId : ""),
+                method: "GET",
+                headers: {
+                    "Cookie": req.headers["cookie"]
+                }
             }
 
             http.get(options, (res1) => {
@@ -11042,6 +12019,62 @@ app.get("/user/get-friendship-count", async (req, res) => {
         }
     }
     else {
+        var originUserId = 0
+        if (req.headers["cookie"] != undefined) {
+            //incase there's other cookies as well
+            if (req.headers["cookie"].includes(';')) {
+                var regex1 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)(;)")
+                var match1 = regex1.exec(req.headers["cookie"])
+
+                if (match1 != null && match1.length > 0) {
+                    var ROBLOSECURITYextracted = match1[0].slice(15, match1[0].length - 1)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        if (req.query.userId == undefined) {
+                            res.status(401).json({ success: false, message: "Failure" })
+                            return
+                        }
+                    }
+                }
+                else {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }
+            else {
+
+                var regex2 = new RegExp("\.ROBLOSECURITY=(_\|WARNING:-DO-NOT-SHARE-THIS\.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items\.\|_)(.*)")
+                var match = regex2.exec(req.headers["cookie"])
+
+                if (match != null && match.length > 0) {
+                    var ROBLOSECURITYextracted = match[0].slice(15, match[0].length)
+                    var extractedUserId = getUserIdfromROBLOSECURITY(ROBLOSECURITYextracted)
+                    if (typeof (extractedUserId) == "number") {
+                        originUserId = extractedUserId
+                    }
+                    else {
+                        if (req.query.userId == undefined) {
+                            res.status(401).json({ success: false, message: "Failure" })
+                            return
+                        }
+                    }
+                }
+                else {
+                    res.status(401).json({ success: false, message: "Failure" })
+                    return
+                }
+            }
+        }
+        else {
+            if (req.query.userId == undefined) {
+                res.status(401).json({ success: false, message: "Failure" })
+                return
+            }
+        }
         var verified = false
         var friendsExistsList = []
         var count = 0
@@ -11060,12 +12093,12 @@ app.get("/user/get-friendship-count", async (req, res) => {
                     }
                     else {
                         if (line.startsWith("<Friendship")) {
-                            if (line.includes("Receiver=" + req.query.userId + " ") || line.includes("Sender=" + req.query.userId + ">")) {
+                            if (line.includes("Receiver=" + (req.query.userId == "undefined" || req.query.userId == undefined ? originUserId : req.query.userId) + " ") || line.includes("Sender=" + (req.query.userId == "undefined" || req.query.userId == undefined ? originUserId : req.query.userId) + ">")) {
                                 var matchvalue = new RegExp("<Friendship Receiver\=(.*?) Sender\=(.*?)>")
                                 var matches = matchvalue.exec(line)
                                 if (matches != null && matches.length > 0) {
                                     if (isNumeric(matches[1]) && isNumeric(matches[2])) {
-                                        if (matches[1] == req.query.userId) {
+                                        if (matches[1] == (req.query.userId == "undefined" || req.query.userId == undefined ? originUserId : req.query.userId)) {
                                             if (friendsExistsList.includes((matches[2])) == false) {
                                                 count++
                                             }
@@ -11137,10 +12170,10 @@ app.post("/v1/batch", (req, res) => {
                         found = true
                         if (filesystem.existsSync("./icons/" + game["rootPlaceId"] + ".png")) {
                             if (i + 1 == Object.keys(req.body).length) {
-                                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" }"
+                                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx/?assetId=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" }"
                             }
                             else {
-                                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" },"
+                                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx/?assetId=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" },"
                             }
                         }
                         return
@@ -11291,16 +12324,26 @@ app.post("/v1/logout", (_, res) => {
     res.status(200).send("{}")
 })
 
-app.post("/v2/usernames/validate", (_, res) => {
+app.post("/v2/usernames/validate", (req, res) => {
     res.setHeader("cache-control", "no-cache")
     res.setHeader("content-type", "application/json; charset=utf-8")
-    res.status(200).send("{\"code\": 0, \"message\": \"Username is valid\"}")
+    if (req.body.username == username) {
+        res.status(200).send("{\"code\": 1, \"message\": \"Username is already in use\"}")
+    }
+    else {
+        res.status(200).send("{\"code\": 0, \"message\": \"Username is valid\"}")
+    }
 })
 
-app.post("/v2/passwords/validate", (_, res) => {
+app.post("/v2/passwords/validate", (req, res) => {
     res.setHeader("cache-control", "no-cache")
     res.setHeader("content-type", "application/json; charset=utf-8")
-    res.status(200).send("{\"code\": 0, \"message\": \"Password is valid\"}")
+    if (req.body.password.includes(req.body.username)) {
+        res.status(200).send("{\"code\": 7, \"message\": \"Password shouldn't be too similar to your username.\"}")
+    }
+    else {
+        res.status(200).send("{\"code\": 0, \"message\": \"Password is valid\"}")
+    }
 })
 
 app.post("/auth-token-service/v1/login/create", (_, res) => {
@@ -11376,121 +12419,132 @@ app.get("/users/:id/profile", (_, res) => {
 
 if (renderAvatar) {
     app.post("/avatar/setImage", (req, res) => {
-        if (typeof (req.body["image"]) == "string") {
-            if (req.body["type"] == "fullbody") {
-                if (allowTCPLauncher) {
-                    const { Socket } = require("net")
-
-                    const client = new Socket()
-
-                    var options = {
-                        host: "127.0.0.1",
-                        port: 50355
-                    }
-                    if (debuglevel == 2 && verbose == true) {
-                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connecting to 127.0.0.1:50355")
-                    }
-                    client.connect(options, () => {
-                        if (verbose == true) {
-                            if (debuglevel == 2) {
-                                console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connection to 127.0.0.1:50355 successful!")
-                            }
-                            else {
-                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Connected to the launcher via TCP!")
-                            }
+        if (req.ip == "::ffff:127.0.0.1" || req.ip == "::1") {
+            if (typeof (req.body["image"]) == "string") {
+                if (req.body["type"] == "fullbody") {
+                    if (allowTCPLauncher) {
+                        var client
+                        if (disableTCPAuth == true) {
+                            client = new Socket()
                         }
-                        var data = []
-                        client.on("data", (chunk) => {
-                            data.push(chunk)
-                        })
+                        else {
+                            client = new LauncherSocket()
+                        }
 
-                        client.on("end", () => {
-                            if (Buffer.concat(data).toString("utf-8") != "invalid" && Buffer.concat(data).toString("utf-8") != "") {
-                                if (verbose) console.log("\x1b[34m%s\x1b[0m", "<INFO> The image has been successfully sent to the launcher!");
-                                res.status(200).end()
-                            }
-                            else {
-                                if (verbose == true) {
-                                    console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending image to the launcher is unsuccessful, please try again.")
+                        var options = {
+                            host: "127.0.0.1",
+                            port: 50355
+                        }
+                        if (debuglevel == 2 && verbose == true) {
+                            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connecting to 127.0.0.1:50355")
+                        }
+                        client.connect(options, () => {
+                            if (verbose == true) {
+                                if (debuglevel == 2) {
+                                    console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connection to 127.0.0.1:50355 successful!")
                                 }
-                                res.status(500).end()
+                                else {
+                                    console.log("\x1b[34m%s\x1b[0m", "<INFO> Connected to the launcher via TCP!")
+                                }
                             }
+                            var data = []
+                            client.on("data", (chunk) => {
+                                data.push(chunk)
+                            })
+
+                            client.on("end", () => {
+                                if (Buffer.concat(data).toString("utf-8") != "invalid" && Buffer.concat(data).toString("utf-8") != "") {
+                                    if (verbose) console.log("\x1b[34m%s\x1b[0m", "<INFO> The image has been successfully sent to the launcher!");
+                                    res.status(200).end()
+                                }
+                                else {
+                                    if (verbose == true) {
+                                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending image to the launcher is unsuccessful, please try again.")
+                                    }
+                                    res.status(500).end()
+                                }
+                            })
                         })
-                    })
-                    if (debuglevel == 2 && verbose == true) {
-                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending data from RCCService* to launcher")
+                        if (debuglevel == 2 && verbose == true) {
+                            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending data from RCCService* to launcher")
+                        }
+                        client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from(req.body["final"] == true ? "FCFB" : "CFB", "utf8"), zlib.gzipSync(Buffer.from(req.body["image"], "utf8"))]))
+                        if (debuglevel == 2 && verbose == true) {
+                            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Ending writable stream to the server")
+                        }
+                        client.end()
                     }
-                    client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from(req.body["final"] == true ? "FCFB" : "CFB", "utf8"), zlib.gzipSync(Buffer.from(req.body["image"], "utf8"))]))
-                    if (debuglevel == 2 && verbose == true) {
-                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Ending writable stream to the server")
+                    else {
+                        console.log("\x1b[31m%s\x1b[0m", "<ERROR> You can't contact the launcher as TCP communication is disabled by command line. Please remove --disableTCP from your command line and restart the server!")
                     }
-                    client.end()
+                }
+                else if (req.body["type"] == "headshot") {
+                    if (allowTCPLauncher) {
+                        var client
+                        if (disableTCPAuth == true) {
+                            client = new Socket()
+                        }
+                        else {
+                            client = new LauncherSocket()
+                        }
+
+                        var options = {
+                            host: "127.0.0.1",
+                            port: 50355
+                        }
+                        if (debuglevel == 2 && verbose == true) {
+                            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connecting to 127.0.0.1:50355")
+                        }
+                        client.connect(options, () => {
+                            if (verbose == true) {
+                                if (debuglevel == 2) {
+                                    console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connection to 127.0.0.1:50355 successful!")
+                                }
+                                else {
+                                    console.log("\x1b[34m%s\x1b[0m", "<INFO> Connected to the launcher via TCP!")
+                                }
+                            }
+                            var data = []
+                            client.on("data", (chunk) => {
+                                data.push(chunk)
+                            })
+
+                            client.on("end", () => {
+                                if (Buffer.concat(data).toString("utf-8") != "invalid" && Buffer.concat(data).toString("utf-8") != "") {
+                                    if (verbose) console.log("\x1b[34m%s\x1b[0m", "<INFO> The image has been successfully sent to the launcher!");
+                                    res.status(200).end()
+                                }
+                                else {
+                                    if (verbose == true) {
+                                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending image to the launcher is unsuccessful, please try again.")
+                                    }
+                                    res.status(500).end()
+                                }
+                            })
+                        })
+                        if (debuglevel == 2 && verbose == true) {
+                            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending data from RCCService* TO launcher")
+                        }
+                        client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from(req.body["final"] == true ? "FCHS" : "CHS", "utf8"), zlib.gzipSync(Buffer.from(req.body["image"], "utf8"))]))
+                        if (debuglevel == 2 && verbose == true) {
+                            console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Ending writable stream to the server")
+                        }
+                        client.end()
+                    }
+                    else {
+                        console.log("\x1b[31m%s\x1b[0m", "<ERROR> You can't contact the launcher as TCP communication is disabled by command line. Please remove --disableTCP from your command line and restart the server!")
+                    }
                 }
                 else {
-                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> You can't contact the launcher as TCP communication is disabled by command line. Please remove --disableTCP from your command line and restart the server!")
-                }
-            }
-            else if (req.body["type"] == "headshot") {
-                if (allowTCPLauncher) {
-                    const { Socket } = require("net")
-
-                    const client = new Socket()
-
-                    var options = {
-                        host: "127.0.0.1",
-                        port: 50355
-                    }
-                    if (debuglevel == 2 && verbose == true) {
-                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connecting to 127.0.0.1:50355")
-                    }
-                    client.connect(options, () => {
-                        if (verbose == true) {
-                            if (debuglevel == 2) {
-                                console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Connection to 127.0.0.1:50355 successful!")
-                            }
-                            else {
-                                console.log("\x1b[34m%s\x1b[0m", "<INFO> Connected to the launcher via TCP!")
-                            }
-                        }
-                        var data = []
-                        client.on("data", (chunk) => {
-                            data.push(chunk)
-                        })
-
-                        client.on("end", () => {
-                            if (Buffer.concat(data).toString("utf-8") != "invalid" && Buffer.concat(data).toString("utf-8") != "") {
-                                if (verbose) console.log("\x1b[34m%s\x1b[0m", "<INFO> The image has been successfully sent to the launcher!");
-                                res.status(200).end()
-                            }
-                            else {
-                                if (verbose == true) {
-                                    console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending image to the launcher is unsuccessful, please try again.")
-                                }
-                                res.status(500).end()
-                            }
-                        })
-                    })
-                    if (debuglevel == 2 && verbose == true) {
-                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Sending data from RCCService* TO launcher")
-                    }
-                    client.write(Buffer.concat([Buffer.from((276312498).toString(16), "hex"), Buffer.from(req.body["final"] == true ? "FCHS" : "CHS", "utf8"), zlib.gzipSync(Buffer.from(req.body["image"], "utf8"))]))
-                    if (debuglevel == 2 && verbose == true) {
-                        console.log("\x1b[34m%s\x1b[0m", "<DEBUG> Ending writable stream to the server")
-                    }
-                    client.end()
-                }
-                else {
-                    console.log("\x1b[31m%s\x1b[0m", "<ERROR> You can't contact the launcher as TCP communication is disabled by command line. Please remove --disableTCP from your command line and restart the server!")
+                    res.status(400).end()
                 }
             }
             else {
-                console.log(req.body)
                 res.status(400).end()
             }
         }
         else {
-            console.log(req.body)
-            res.status(400).end()
+            res.status(403).end()
         }
     })
 }
@@ -11515,18 +12569,35 @@ app.use((req, res) => {
     }
 });
 
-app.listen(80, () => {
-    console.log("\x1b[32m%s\x1b[0m", "<INFO> Started a HTTP server at port 80")
-})
-
-if (enableHTTPS) {
-    const options = {
-        ca: filesystem.readFileSync("./../../../ca.pem"), //CHANGE THIS WHEN YOU USE THIS IN A DIFFERENT DIRECTORY!
-        key: filesystem.readFileSync("cert-key.pem"),
-        cert: filesystem.readFileSync("cert.pem")
-    }
-
-    https.createServer(options, app).listen(443, () => {
-        console.log("\x1b[32m%s\x1b[0m", "<INFO> Started a HTTPS server at port 443")
+function listen(server, port, label) {
+    return new Promise((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(port, () => {
+            server.removeListener("error", reject)
+            console.log("\x1b[32m%s\x1b[0m", "<INFO> Started a " + label + " server at port " + port)
+            resolve()
+        })
     })
 }
+
+; (async () => {
+    try {
+        const pending = [listen(app, 80, "HTTP")]
+        if (enableHTTPS) {
+            const options = {
+                ca: filesystem.readFileSync("./../../../ca.pem"), //CHANGE THIS WHEN YOU USE THIS IN A DIFFERENT DIRECTORY!
+                key: filesystem.readFileSync("cert-key.pem"),
+                cert: filesystem.readFileSync("cert.pem")
+            }
+
+            pending.push(listen(https.createServer(options, app), 443, "HTTPS"))
+        }
+        await Promise.all(pending)
+        if (launcher) console.log("@@RELIVE_READY")
+    } catch (e) {
+        console.log("\x1b[31m%s\x1b[0m", "<ERROR> Server failed to start: " + e.message)
+        if (launcher) console.log("@@RELIVE_FATAL " + (e.code || "") + " " + e.message)
+        setTimeout(() => process.exit(1), 100)
+    }
+})()
+

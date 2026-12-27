@@ -68,10 +68,10 @@ namespace ReBloxLauncher
                 if (File.Exists(datafolder + @"\tools\RobloxAssetFixer\joinscript.txt")) File.Delete(datafolder + @"\tools\RobloxAssetFixer\joinscript.txt");
                 using (RSACryptoServiceProvider RSA = new RSACryptoServiceProvider())
                 {
-                    if (File.Exists(datafolder + @"\private.txt"))
+                    if (File.Exists(datafolder + @"\keys\private.txt"))
                     {
                         string currentUTCDate = DateTime.UtcNow.ToString("G");
-                        RSA.ImportCspBlob(Convert.FromBase64String(File.ReadAllText(datafolder + @"\private.txt")));
+                        RSA.ImportCspBlob(Convert.FromBase64String(File.ReadAllText(datafolder + @"\keys\private.txt")));
 
                         string signature1Raw = (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId) + "\n" + Properties.Settings.Default.username + "\n" + "http://assetgame.reblox.zip/Asset/CharacterFetch.ashx?userId=" + (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId) + "&placeId=1818\nTest\n" + currentUTCDate;
                         string signature2Raw = (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId) + "\n\n" + currentUTCDate;
@@ -196,6 +196,7 @@ namespace ReBloxLauncher
 
         private void Roblox_Exited(object sender, EventArgs e)
         {
+            (sender as Process).Dispose();
             clientProcesses.Remove(sender as Process);
             Process[] processesr = Process.GetProcessesByName("RobloxStudioBeta");
             if (clientProcesses.Count < 1)
@@ -730,11 +731,11 @@ namespace ReBloxLauncher
                     var buffer = Encoding.UTF8.GetBytes(result);
                     var byteContent = new ByteArrayContent(buffer);
                     byteContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-                    if (File.Exists(datafolder + @"\private.txt") && File.Exists(datafolder + @"\private.pem"))
+                    if (File.Exists(datafolder + @"\keys\private.txt") && File.Exists(datafolder + @"\keys\private.pem"))
                     {
                         using (RSACryptoServiceProvider RSAalg = new RSACryptoServiceProvider())
                         {
-                            RSAalg.ImportCspBlob(Convert.FromBase64String(File.ReadAllText(datafolder + @"\private.txt")));
+                            RSAalg.ImportCspBlob(Convert.FromBase64String(File.ReadAllText(datafolder + @"\keys\private.txt")));
 
                             RSAParameters Key = RSAalg.ExportParameters(true);
 
@@ -782,7 +783,7 @@ namespace ReBloxLauncher
         {
             if (IsAdministrator())
             {
-                string[] urls = new string[] { "reblox.zip", "www.reblox.zip", "api.reblox.zip", "assetgame.reblox.zip", "auth.reblox.zip", "assetdelivery.reblox.zip", "develop.reblox.zip", "clientsettings.api.reblox.zip", "gamepersistence.reblox.zip", "avatar.reblox.zip", "thumbnails.reblox.zip", "groups.reblox.zip", "clientsettingscdn.reblox.zip", "catalog.reblox.zip", "apis.reblox.zip", "games.reblox.zip", "friends.reblox.zip", "economy.reblox.zip", "badges.reblox.zip", "users.reblox.zip", "locale.reblox.zip", "versioncompatibility.api.reblox.zip", "data.reblox.zip", "abtesting.reblox.zip", "inventory.reblox.zip", "premiumfeatures.reblox.zip", "chat.reblox.zip", "gameinternationalization.reblox.zip", "publish.reblox.zip", "translationroles.reblox.zip", "voice.reblox.zip", "ecsv2.reblox.zip", "ephemeralcounters.api.reblox.zip", "gametest.reblox.zip", "gameinstances.api.reblox.zip", "games.api.reblox.zip", "textfilter.reblox.zip" };
+                string[] urls = new string[] { "reblox.zip", "www.reblox.zip", "api.reblox.zip", "assetgame.reblox.zip", "auth.reblox.zip", "assetdelivery.reblox.zip", "develop.reblox.zip", "clientsettings.api.reblox.zip", "gamepersistence.reblox.zip", "avatar.reblox.zip", "thumbnails.reblox.zip", "groups.reblox.zip", "clientsettingscdn.reblox.zip", "catalog.reblox.zip", "apis.reblox.zip", "games.reblox.zip", "friends.reblox.zip", "economy.reblox.zip", "badges.reblox.zip", "users.reblox.zip", "locale.reblox.zip", "versioncompatibility.api.reblox.zip", "data.reblox.zip", "abtesting.reblox.zip", "inventory.reblox.zip", "premiumfeatures.reblox.zip", "chat.reblox.zip", "gameinternationalization.reblox.zip", "publish.reblox.zip", "translationroles.reblox.zip", "voice.reblox.zip", "ecsv2.reblox.zip", "ephemeralcounters.api.reblox.zip", "gametest.reblox.zip", "gameinstances.api.reblox.zip", "games.api.reblox.zip", "points.reblox.zip" };
                 string[] hosts = File.ReadAllLines(@"C:\Windows\System32\drivers\etc\hosts");
 
                 List<string> neededEdits = new List<string>();
@@ -806,7 +807,7 @@ namespace ReBloxLauncher
 
         public bool smartHostDetector()
         {
-            string[] urls = new string[] { "reblox.zip", "www.reblox.zip", "api.reblox.zip", "assetgame.reblox.zip", "auth.reblox.zip", "assetdelivery.reblox.zip", "develop.reblox.zip", "clientsettings.api.reblox.zip", "gamepersistence.reblox.zip", "avatar.reblox.zip", "thumbnails.reblox.zip", "groups.reblox.zip", "clientsettingscdn.reblox.zip", "catalog.reblox.zip", "apis.reblox.zip", "games.reblox.zip", "friends.reblox.zip", "economy.reblox.zip", "badges.reblox.zip", "users.reblox.zip", "locale.reblox.zip", "versioncompatibility.api.reblox.zip", "data.reblox.zip", "abtesting.reblox.zip", "inventory.reblox.zip", "premiumfeatures.reblox.zip", "chat.reblox.zip", "gameinternationalization.reblox.zip", "publish.reblox.zip", "translationroles.reblox.zip", "voice.reblox.zip", "ecsv2.reblox.zip", "ephemeralcounters.api.reblox.zip", "gametest.reblox.zip", "gameinstances.api.reblox.zip", "games.api.reblox.zip", "textfilter.reblox.zip" };
+            string[] urls = new string[] { "reblox.zip", "www.reblox.zip", "api.reblox.zip", "assetgame.reblox.zip", "auth.reblox.zip", "assetdelivery.reblox.zip", "develop.reblox.zip", "clientsettings.api.reblox.zip", "gamepersistence.reblox.zip", "avatar.reblox.zip", "thumbnails.reblox.zip", "groups.reblox.zip", "clientsettingscdn.reblox.zip", "catalog.reblox.zip", "apis.reblox.zip", "games.reblox.zip", "friends.reblox.zip", "economy.reblox.zip", "badges.reblox.zip", "users.reblox.zip", "locale.reblox.zip", "versioncompatibility.api.reblox.zip", "data.reblox.zip", "abtesting.reblox.zip", "inventory.reblox.zip", "premiumfeatures.reblox.zip", "chat.reblox.zip", "gameinternationalization.reblox.zip", "publish.reblox.zip", "translationroles.reblox.zip", "voice.reblox.zip", "ecsv2.reblox.zip", "ephemeralcounters.api.reblox.zip", "gametest.reblox.zip", "gameinstances.api.reblox.zip", "games.api.reblox.zip", "textfilter.reblox.zip", "points.reblox.zip" };
             string[] hosts = File.ReadAllLines(@"C:\Windows\System32\drivers\etc\hosts");
 
             List<string> neededEdits = new List<string>();
@@ -920,7 +921,7 @@ namespace ReBloxLauncher
             timerClient.AutoReset = true;
             timerClient.Elapsed += TimerClient_Elapsed;
 
-            Thread thread = new Thread(async () =>
+            Task thread = new Task(async () =>
             {
                 try
                 {
@@ -949,6 +950,8 @@ namespace ReBloxLauncher
                                     ps1.FileName = useSystemNode ? "node" : datafolder + @"\tools\node\node.exe";
                                     ps1.RedirectStandardOutput = true;
                                     ps1.CreateNoWindow = true;
+                                    string secret = ServerUtils.CreateAuthSecret();
+                                    ps1.EnvironmentVariables["REBLOX_COM_SECRET"] = secret;
                                     if (Properties.Settings.Default.useAuth)
                                     {
                                         ps1.Arguments = "index.js -username=" + Properties.Settings.Default.username + " -userid=" + (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId) + (Properties.Settings.Default.EnableBadges ? "" : " -disableBadges") + (Properties.Settings.Default.EnableDataStore ? "" : " -disableDataStore") + (Properties.Settings.Default.EnableFollowing ? "" : " -disableFollowing") + (Properties.Settings.Default.EnableFriendships ? "" : " -disableFriendships") + (Properties.Settings.Default.EnableOwnedAssets ? "" : " -disableOwnedAssets") + (Properties.Settings.Default.AccountOver13 ? "" : " -accountUnder13") + " -robux=" + Properties.Settings.Default.Robux + " --allowGetCurrentUser --syncROBLOSECURITYfromLauncher" + (useOldAssetFormat ? " -disableNewSignatureAsset" : "") + (useOldSignature ? " -disableNewSignature" : "") + (Properties.Settings.Default.UploadFilesAllowed ? " --allowUploadingFiles" : "") + (Properties.Settings.Default.EnableDataPersistence ? "" : " -disableDataPersistence") + (Properties.Settings.Default.RBDFPath != "default.rbdf" && Properties.Settings.Default.RBDFPath != "" ? " -rbdf=\"" + Properties.Settings.Default.RBDFPath + "\"" : "") + (Properties.Settings.Default.NewAssetSystem ? " --syncAssetPacksfromLauncher -version=" + robloxversion : "");
@@ -1052,7 +1055,8 @@ namespace ReBloxLauncher
                             ps1.FileName = useSystemNode ? "node" : datafolder + @"\tools\node\node.exe";
                             ps1.RedirectStandardOutput = true;
                             ps1.CreateNoWindow = true;
-
+                            string secret = ServerUtils.CreateAuthSecret();
+                            ps1.EnvironmentVariables["REBLOX_COM_SECRET"] = secret;
                             if (Properties.Settings.Default.useAuth)
                             {
                                 ps1.Arguments = "index.js -username=" + Properties.Settings.Default.username + " -userid=" + (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId) + (Properties.Settings.Default.EnableBadges ? "" : " -disableBadges") + (Properties.Settings.Default.EnableDataStore ? "" : " -disableDataStore") + (Properties.Settings.Default.EnableFollowing ? "" : " -disableFollowing") + (Properties.Settings.Default.EnableFriendships ? "" : " -disableFriendships") + (Properties.Settings.Default.EnableOwnedAssets ? "" : " -disableOwnedAssets") + (Properties.Settings.Default.AccountOver13 ? "" : " -accountUnder13") + " -robux=" + Properties.Settings.Default.Robux + " --allowGetCurrentUser --syncROBLOSECURITYfromLauncher" + (useOldAssetFormat ? " -disableNewSignatureAsset" : "") + (useOldSignature ? " -disableNewSignature" : "") + (Properties.Settings.Default.EnableDataPersistence ? "" : " -disableDataPersistence") + (Properties.Settings.Default.RBDFPath != "default.rbdf" && Properties.Settings.Default.RBDFPath != "" ? " -rbdf=\"" + Properties.Settings.Default.RBDFPath + "\"" : "") + (Properties.Settings.Default.NewAssetSystem ? " --syncAssetPacksfromLauncher -version=" + Properties.Settings.Default.lastselectedversion : "") + (useOldToolbox ? " --useOldToolbox" : "");
@@ -1139,8 +1143,6 @@ namespace ReBloxLauncher
                     TelemetryHandler.LogText(2, "Something went wrong when attempting to launch Studio! Please look in the error below and report it to the developer if it's launcher-sided!\n" + e1.Message + "\nStack Trace:\n" + e1.StackTrace, "ClientLaunch");
                 }
             });
-            thread.TrySetApartmentState(ApartmentState.MTA);
-            thread.IsBackground = true;
             thread.Start();
         }
 
