@@ -7,7 +7,7 @@
     <ProjectGuid>{76C74999-3C9F-4B62-9522-EEA675CAD72B}</ProjectGuid>
     <OutputType>WinExe</OutputType>
     <RootNamespace>ReBloxLauncher</RootNamespace>
-    <AssemblyName>ReBloxLauncher</AssemblyName>
+    <AssemblyName>ReLiveLauncher</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <LangVersion>8</LangVersion>
     <FileAlignment>512</FileAlignment>
@@ -53,6 +53,7 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Management" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="Microsoft.CSharp" />
@@ -96,20 +97,21 @@
     <Compile Include="LaunchScreen.Designer.cs">
       <DependentUpon>LaunchScreen.cs</DependentUpon>
     </Compile>
+    <Compile Include="LuaValueNew.cs" />
+    <Compile Include="ParentProcessUtilities.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Script.cs" />
     <Compile Include="ServerUtils.cs" />
+    <Compile Include="SOAP.cs" />
     <Compile Include="SplashScreen.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="SplashScreen.Designer.cs">
       <DependentUpon>SplashScreen.cs</DependentUpon>
     </Compile>
-    <Compile Include="SteamDeckUI.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="SteamDeckUI.Designer.cs">
-      <DependentUpon>SteamDeckUI.cs</DependentUpon>
+    <Compile Include="TabControlExtra.cs">
+      <SubType>Component</SubType>
     </Compile>
     <Compile Include="TelemetryConfirm.cs">
       <SubType>Form</SubType>
@@ -147,9 +149,6 @@
     <EmbeddedResource Include="SplashScreen.resx">
       <DependentUpon>SplashScreen.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="SteamDeckUI.resx">
-      <DependentUpon>SteamDeckUI.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="TelemetryConfirm.resx">
       <DependentUpon>TelemetryConfirm.cs</DependentUpon>
     </EmbeddedResource>
@@ -172,6 +171,7 @@
   <ItemGroup>
     <Content Include="rebloxicon.ico" />
     <Content Include="Resources\headshot.png" />
+    <None Include="Resources\snowflake.png" />
     <None Include="Resources\girlselected.png" />
     <None Include="Resources\boyselected.png" />
     <None Include="Resources\boynotselected.png" />

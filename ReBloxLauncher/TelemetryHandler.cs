@@ -9,11 +9,79 @@ using System.IO;
 using System.IO.Compression;
 using System.Globalization;
 using Newtonsoft.Json;
+using System.Text.RegularExpressions;
 
 namespace ReBloxLauncher
 {
     public class TelemetryHandler
     {
+        static string[] channels = null;
+        public static void LogText(int code, string text, string category = "")
+        {
+            if (channels != null)
+            {
+                if (channels.Any(e => e == "all"))
+                {
+                    if (channels.Any(e => e == "-" + category))
+                    {
+                        return; // don't log with this specific channel
+                    }
+                }
+                else
+                {
+                    if (channels.Any(e => e != category))
+                    {
+                        return; // not included in this log.
+                    }
+                }
+            }
+            else
+            {
+                string channelsEnv = Environment.GetEnvironmentVariable("REBLOX_LOG_CHANNELS");
+                if (channelsEnv != "" && channelsEnv != null)
+                {
+                    channels = channelsEnv.Split(',');
+                }
+            }
+            string convertedCode = "";
+
+            switch (code)
+            {
+                case 1:
+                    convertedCode = "WARN";
+                    break;
+                case 2:
+                    convertedCode = "ERROR";
+                    break;
+                case 3:
+                    convertedCode = "FATAL";
+                    break;
+                case 4:
+                    convertedCode = "DEBUG";
+                    break;
+                default:
+                    convertedCode = "INFO";
+                    break;
+            }
+
+            string currentTime = DateTime.Now.ToString("O");
+
+            if (category != "")
+            {
+                Console.WriteLine("<" + convertedCode + " " + category + " " + currentTime + "> " + text);
+            }
+            else
+            {
+                Console.WriteLine("<" + convertedCode + " " + currentTime + "> " + text);
+            }
+        }
+
+        public static bool IsBase64String(string base64)
+        {
+            base64 = base64.Trim();
+            return (base64.Length % 4 == 0) && Regex.IsMatch(base64, @"^[a-zA-Z0-9\+/]*={0,3}$", RegexOptions.None);
+        }
+
         private static byte[] GzipCompress(byte[] bytes)
         {
             using (MemoryStream stream = new MemoryStream())
@@ -58,7 +126,7 @@ namespace ReBloxLauncher
                     { Name: var n } when n.StartsWith("zh") => //China (is there even china users???)
                         "http://www.baidu.com",
                     _ =>
-                        "http://www.gstatic.com/generate_204"
+                        "http://www.gstatic.com/generate_204" //This wouldn't work correctly if your DNS blocks this for whatever reason.
                 };
 
                 var request = (HttpWebRequest)WebRequest.Create(url);
@@ -66,13 +134,14 @@ namespace ReBloxLauncher
                 request.Timeout = timeoutMs;
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {
-                    if (logResult) Console.WriteLine("<INFO> Internet test successful!");
+                    if (logResult) LogText(0, "Internet test successful!", "InternetCheck");
                     return true;
                 }
             }
             catch
             {
-                if (logResult) Console.WriteLine("<INFO> Failed to check the internet, not checking updates...");
+                
+                if (logResult) LogText(1, "Failed to check the internet, not checking updates...", "InternetCheck");
                 return false;
             }
         }
@@ -130,7 +199,7 @@ namespace ReBloxLauncher
 
             request.Method = "POST";
             request.ContentType = "application/json";
-            request.UserAgent = "ReBlox/" + Properties.Settings.Default.version + (Properties.Settings.Default.minorVersion > 0 ? "-" + Properties.Settings.Default.minorVersion : "") + " (Windows NT " + WineDetector.getOSVersion() + (WineDetector.IsRunningOnWine() ? "; WINE " + WineDetector.getWineVersion() + ")" : ")");
+            request.UserAgent = "ReLive/" + Properties.Settings.Default.version + (Properties.Settings.Default.minorVersion > 0 ? "-" + Properties.Settings.Default.minorVersion : "") + " (Windows NT " + WineDetector.getOSVersion() + (WineDetector.IsRunningOnWine() ? "; WINE " + WineDetector.getWineVersion() + ")" : ")");
 
             if (File.Exists(logFilePath) && logFilePath.EndsWith(".log"))
             {
@@ -178,12 +247,12 @@ namespace ReBloxLauncher
                 telemetryResult responseJson = JsonConvert.DeserializeObject<telemetryResult>(responseResult);
                 if (responseJson.success == false)
                 {
-                    Console.WriteLine("<INFO> Something went wrong while trying to send telemetry data as the server returned the reason as \"" + responseJson.message + "\"");
+                    LogText(1, "Something went wrong while trying to send telemetry data as the server returned the reason as \"" + responseJson.message + "\"", "Telemetry");
                 }
             }
             catch (Exception e)
             {
-                Console.WriteLine("<INFO> Something went wrong while trying to send telemetry data, please look in the error below:\r\n" + e);
+                LogText(2, "Something went wrong while trying to send telemetry data, please look in the error below:\r\n" + e, "Telemetry");
             }
         }
 

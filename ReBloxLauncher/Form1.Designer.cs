@@ -50,7 +50,9 @@
             this.pictureBox1 = new System.Windows.Forms.PictureBox();
             this.label5 = new System.Windows.Forms.Label();
             this.panel2 = new System.Windows.Forms.Panel();
+            this.label45 = new System.Windows.Forms.Label();
             this.ExperimentsPanel = new System.Windows.Forms.Panel();
+            this.checkBox28 = new System.Windows.Forms.CheckBox();
             this.checkBox23 = new System.Windows.Forms.CheckBox();
             this.checkBox20 = new System.Windows.Forms.CheckBox();
             this.checkBox19 = new System.Windows.Forms.CheckBox();
@@ -95,11 +97,13 @@
             this.label10 = new System.Windows.Forms.Label();
             this.checkBox5 = new System.Windows.Forms.CheckBox();
             this.panel3 = new System.Windows.Forms.Panel();
+            this.button32 = new System.Windows.Forms.Button();
             this.button16 = new System.Windows.Forms.Button();
             this.button15 = new System.Windows.Forms.Button();
             this.label31 = new System.Windows.Forms.Label();
             this.button14 = new System.Windows.Forms.Button();
             this.panel4 = new System.Windows.Forms.Panel();
+            this.label46 = new System.Windows.Forms.Label();
             this.label29 = new System.Windows.Forms.Label();
             this.label15 = new System.Windows.Forms.Label();
             this.button13 = new System.Windows.Forms.Button();
@@ -149,13 +153,19 @@
             this.comboBox1 = new System.Windows.Forms.ComboBox();
             this.label14 = new System.Windows.Forms.Label();
             this.label16 = new System.Windows.Forms.Label();
-            this.tabControl1 = new System.Windows.Forms.TabControl();
+            this.tabControl1 = new ReBloxLauncher.TabControlExtra();
             this.tabPage1 = new System.Windows.Forms.TabPage();
             this.label30 = new System.Windows.Forms.Label();
             this.tabPage2 = new System.Windows.Forms.TabPage();
+            this.button34 = new System.Windows.Forms.Button();
+            this.button33 = new System.Windows.Forms.Button();
             this.tabPage3 = new System.Windows.Forms.TabPage();
             this.tabPage4 = new System.Windows.Forms.TabPage();
             this.tabPage7 = new System.Windows.Forms.TabPage();
+            this.checkBox29 = new System.Windows.Forms.CheckBox();
+            this.checkBox26 = new System.Windows.Forms.CheckBox();
+            this.textBox7 = new System.Windows.Forms.TextBox();
+            this.button31 = new System.Windows.Forms.Button();
             this.checkBox22 = new System.Windows.Forms.CheckBox();
             this.checkBox16 = new System.Windows.Forms.CheckBox();
             this.label35 = new System.Windows.Forms.Label();
@@ -167,9 +177,11 @@
             this.columnHeader2 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader3 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.columnHeader4 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
+            this.columnHeader5 = ((System.Windows.Forms.ColumnHeader)(new System.Windows.Forms.ColumnHeader()));
             this.tabPage5 = new System.Windows.Forms.TabPage();
             this.tabPage6 = new System.Windows.Forms.TabPage();
             this.panel6 = new System.Windows.Forms.Panel();
+            this.checkBox27 = new System.Windows.Forms.CheckBox();
             this.label43 = new System.Windows.Forms.Label();
             this.button24 = new System.Windows.Forms.Button();
             this.button23 = new System.Windows.Forms.Button();
@@ -192,10 +204,9 @@
             this.fadeImageTimer = new System.Windows.Forms.Timer(this.components);
             this.progressBar1 = new System.Windows.Forms.ProgressBar();
             this.button28 = new System.Windows.Forms.Button();
-            this.pictureBox2 = new System.Windows.Forms.PictureBox();
             this.saveFileDialog1 = new System.Windows.Forms.SaveFileDialog();
             this.openFileDialog2 = new System.Windows.Forms.OpenFileDialog();
-            this.label45 = new System.Windows.Forms.Label();
+            this.pictureBox2 = new System.Windows.Forms.PictureBox();
             this.panel1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).BeginInit();
             this.panel2.SuspendLayout();
@@ -235,13 +246,13 @@
             this.label1.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.label1.AutoSize = true;
-            this.label1.Font = new System.Drawing.Font("Microsoft Sans Serif", 24F);
+            this.label1.Font = new System.Drawing.Font("Arial", 24F);
             this.label1.ForeColor = System.Drawing.Color.White;
-            this.label1.Location = new System.Drawing.Point(208, 19);
+            this.label1.Location = new System.Drawing.Point(219, 17);
             this.label1.Name = "label1";
-            this.label1.Size = new System.Drawing.Size(117, 37);
+            this.label1.Size = new System.Drawing.Size(112, 36);
             this.label1.TabIndex = 0;
-            this.label1.Text = "ReBlox";
+            this.label1.Text = "ReLive";
             // 
             // label2
             // 
@@ -250,7 +261,7 @@
             this.label2.AutoSize = true;
             this.label2.Font = new System.Drawing.Font("Microsoft Sans Serif", 12F);
             this.label2.ForeColor = System.Drawing.Color.White;
-            this.label2.Location = new System.Drawing.Point(229, 53);
+            this.label2.Location = new System.Drawing.Point(236, 51);
             this.label2.Name = "label2";
             this.label2.Size = new System.Drawing.Size(78, 20);
             this.label2.TabIndex = 1;
@@ -271,6 +282,8 @@
             // textBox1
             // 
             this.textBox1.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.textBox1.AutoCompleteMode = System.Windows.Forms.AutoCompleteMode.SuggestAppend;
+            this.textBox1.AutoCompleteSource = System.Windows.Forms.AutoCompleteSource.CustomSource;
             this.textBox1.Location = new System.Drawing.Point(404, 16);
             this.textBox1.MaxLength = 15;
             this.textBox1.Name = "textBox1";
@@ -479,10 +492,24 @@
             this.panel2.Size = new System.Drawing.Size(526, 372);
             this.panel2.TabIndex = 15;
             // 
+            // label45
+            // 
+            this.label45.AutoSize = true;
+            this.label45.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.label45.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F, System.Drawing.FontStyle.Underline);
+            this.label45.ForeColor = System.Drawing.Color.DodgerBlue;
+            this.label45.Location = new System.Drawing.Point(285, 336);
+            this.label45.Name = "label45";
+            this.label45.Size = new System.Drawing.Size(95, 17);
+            this.label45.TabIndex = 38;
+            this.label45.Text = "Privacy Policy";
+            this.label45.Click += new System.EventHandler(this.label45_Click);
+            // 
             // ExperimentsPanel
             // 
             this.ExperimentsPanel.AutoScroll = true;
             this.ExperimentsPanel.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(45)))), ((int)(((byte)(45)))), ((int)(((byte)(45)))));
+            this.ExperimentsPanel.Controls.Add(this.checkBox28);
             this.ExperimentsPanel.Controls.Add(this.checkBox23);
             this.ExperimentsPanel.Controls.Add(this.checkBox20);
             this.ExperimentsPanel.Controls.Add(this.checkBox19);
@@ -497,18 +524,32 @@
             this.ExperimentsPanel.TabIndex = 33;
             this.ExperimentsPanel.Visible = false;
             // 
+            // checkBox28
+            // 
+            this.checkBox28.AutoSize = true;
+            this.checkBox28.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
+            this.checkBox28.Location = new System.Drawing.Point(20, 265);
+            this.checkBox28.Name = "checkBox28";
+            this.checkBox28.Size = new System.Drawing.Size(233, 21);
+            this.checkBox28.TabIndex = 38;
+            this.checkBox28.Text = "Improved security on TCP server";
+            this.toolTip1.SetToolTip(this.checkBox28, "Uses the new authentication system of the TCP server, experimental (requires a re" +
+        "start)");
+            this.checkBox28.UseVisualStyleBackColor = true;
+            this.checkBox28.CheckedChanged += new System.EventHandler(this.checkBox28_CheckedChanged);
+            // 
             // checkBox23
             // 
             this.checkBox23.AutoSize = true;
             this.checkBox23.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
             this.checkBox23.Location = new System.Drawing.Point(20, 241);
             this.checkBox23.Name = "checkBox23";
-            this.checkBox23.Size = new System.Drawing.Size(204, 21);
+            this.checkBox23.Size = new System.Drawing.Size(257, 21);
             this.checkBox23.TabIndex = 37;
-            this.checkBox23.Text = "Enable RBDF Binary Format";
+            this.checkBox23.Text = "Use SOAP instead of gameserver.txt";
             this.toolTip1.SetToolTip(this.checkBox23, "Switches from text-based RBDF to binary-based RBDF");
             this.checkBox23.UseVisualStyleBackColor = true;
-            this.checkBox23.Visible = false;
+            this.checkBox23.CheckedChanged += new System.EventHandler(this.checkBox23_CheckedChanged);
             // 
             // checkBox20
             // 
@@ -554,6 +595,8 @@
             // checkBox15
             // 
             this.checkBox15.AutoSize = true;
+            this.checkBox15.Checked = true;
+            this.checkBox15.CheckState = System.Windows.Forms.CheckState.Checked;
             this.checkBox15.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
             this.checkBox15.Location = new System.Drawing.Point(20, 145);
             this.checkBox15.Name = "checkBox15";
@@ -973,9 +1016,9 @@
             this.listBox2.ForeColor = System.Drawing.Color.White;
             this.listBox2.FormattingEnabled = true;
             this.listBox2.ItemHeight = 16;
-            this.listBox2.Location = new System.Drawing.Point(8, 9);
+            this.listBox2.Location = new System.Drawing.Point(7, 41);
             this.listBox2.Name = "listBox2";
-            this.listBox2.Size = new System.Drawing.Size(526, 306);
+            this.listBox2.Size = new System.Drawing.Size(526, 274);
             this.listBox2.TabIndex = 17;
             this.listBox2.DrawItem += new System.Windows.Forms.DrawItemEventHandler(this.listBox2_DrawItem);
             this.listBox2.SelectedIndexChanged += new System.EventHandler(this.listBox2_SelectedIndexChanged);
@@ -1062,6 +1105,7 @@
             // panel3
             // 
             this.panel3.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(40)))), ((int)(((byte)(40)))));
+            this.panel3.Controls.Add(this.button32);
             this.panel3.Controls.Add(this.button16);
             this.panel3.Controls.Add(this.button15);
             this.panel3.Controls.Add(this.label31);
@@ -1073,6 +1117,21 @@
             this.panel3.Name = "panel3";
             this.panel3.Size = new System.Drawing.Size(526, 372);
             this.panel3.TabIndex = 20;
+            // 
+            // button32
+            // 
+            this.button32.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
+            this.button32.BackColor = System.Drawing.Color.White;
+            this.button32.Font = new System.Drawing.Font("Microsoft Sans Serif", 8F);
+            this.button32.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.button32.Location = new System.Drawing.Point(415, 349);
+            this.button32.Name = "button32";
+            this.button32.Size = new System.Drawing.Size(98, 21);
+            this.button32.TabIndex = 34;
+            this.button32.Text = "Open Folder";
+            this.button32.UseVisualStyleBackColor = false;
+            this.button32.Visible = false;
+            this.button32.Click += new System.EventHandler(this.button32_Click);
             // 
             // button16
             // 
@@ -1129,6 +1188,7 @@
             // panel4
             // 
             this.panel4.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(45)))), ((int)(((byte)(45)))), ((int)(((byte)(45)))));
+            this.panel4.Controls.Add(this.label46);
             this.panel4.Controls.Add(this.label29);
             this.panel4.Controls.Add(this.label15);
             this.panel4.Controls.Add(this.button13);
@@ -1140,11 +1200,22 @@
             this.panel4.Size = new System.Drawing.Size(224, 294);
             this.panel4.TabIndex = 2;
             // 
+            // label46
+            // 
+            this.label46.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
+            this.label46.ForeColor = System.Drawing.Color.Gray;
+            this.label46.Location = new System.Drawing.Point(6, 209);
+            this.label46.Name = "label46";
+            this.label46.Size = new System.Drawing.Size(212, 37);
+            this.label46.TabIndex = 32;
+            this.label46.Text = "This asset pack may contain AI-generated assets";
+            this.label46.Visible = false;
+            // 
             // label29
             // 
             this.label29.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
             this.label29.ForeColor = System.Drawing.Color.White;
-            this.label29.Location = new System.Drawing.Point(11, 223);
+            this.label29.Location = new System.Drawing.Point(11, 224);
             this.label29.Name = "label29";
             this.label29.Size = new System.Drawing.Size(203, 23);
             this.label29.TabIndex = 31;
@@ -1153,9 +1224,9 @@
             // 
             this.label15.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
             this.label15.ForeColor = System.Drawing.Color.White;
-            this.label15.Location = new System.Drawing.Point(9, 66);
+            this.label15.Location = new System.Drawing.Point(7, 65);
             this.label15.Name = "label15";
-            this.label15.Size = new System.Drawing.Size(212, 157);
+            this.label15.Size = new System.Drawing.Size(212, 111);
             this.label15.TabIndex = 30;
             // 
             // button13
@@ -1399,6 +1470,7 @@
             // 
             // pictureBox3
             // 
+            this.pictureBox3.Cursor = System.Windows.Forms.Cursors.Hand;
             this.pictureBox3.Image = global::ReBloxLauncher.Properties.Resources.avatar;
             this.pictureBox3.Location = new System.Drawing.Point(19, 75);
             this.pictureBox3.Name = "pictureBox3";
@@ -1408,6 +1480,7 @@
             this.pictureBox3.TabStop = false;
             this.toolTip1.SetToolTip(this.pictureBox3, resources.GetString("pictureBox3.ToolTip"));
             this.pictureBox3.Visible = false;
+            this.pictureBox3.Click += new System.EventHandler(this.pictureBox3_Click);
             // 
             // button26
             // 
@@ -1818,7 +1891,6 @@
             this.tabControl1.TabIndex = 32;
             this.tabControl1.DrawItem += new System.Windows.Forms.DrawItemEventHandler(this.tabControl1_DrawItem);
             this.tabControl1.SelectedIndexChanged += new System.EventHandler(this.tabControl1_SelectedIndexChanged);
-            this.tabControl1.Validating += new System.ComponentModel.CancelEventHandler(this.tabControl1_Validating);
             // 
             // tabPage1
             // 
@@ -1837,7 +1909,7 @@
             // label30
             // 
             this.label30.AutoSize = true;
-            this.label30.Location = new System.Drawing.Point(227, 176);
+            this.label30.Location = new System.Drawing.Point(231, 176);
             this.label30.Name = "label30";
             this.label30.Size = new System.Drawing.Size(84, 13);
             this.label30.TabIndex = 15;
@@ -1846,7 +1918,9 @@
             // 
             // tabPage2
             // 
-            this.tabPage2.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(45)))), ((int)(((byte)(45)))), ((int)(((byte)(45)))));
+            this.tabPage2.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(35)))), ((int)(((byte)(35)))), ((int)(((byte)(35)))));
+            this.tabPage2.Controls.Add(this.button34);
+            this.tabPage2.Controls.Add(this.button33);
             this.tabPage2.Controls.Add(this.button10);
             this.tabPage2.Controls.Add(this.button9);
             this.tabPage2.Controls.Add(this.listBox2);
@@ -1857,6 +1931,34 @@
             this.tabPage2.Size = new System.Drawing.Size(539, 386);
             this.tabPage2.TabIndex = 1;
             this.tabPage2.Text = "Maps";
+            // 
+            // button34
+            // 
+            this.button34.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.button34.BackColor = System.Drawing.Color.White;
+            this.button34.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button34.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.button34.Location = new System.Drawing.Point(267, 9);
+            this.button34.Name = "button34";
+            this.button34.Size = new System.Drawing.Size(116, 24);
+            this.button34.TabIndex = 23;
+            this.button34.Text = "Published Games";
+            this.button34.UseVisualStyleBackColor = false;
+            this.button34.Click += new System.EventHandler(this.button34_Click);
+            // 
+            // button33
+            // 
+            this.button33.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.button33.BackColor = System.Drawing.Color.White;
+            this.button33.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button33.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.button33.Location = new System.Drawing.Point(145, 9);
+            this.button33.Name = "button33";
+            this.button33.Size = new System.Drawing.Size(116, 24);
+            this.button33.TabIndex = 22;
+            this.button33.Text = "Local Maps";
+            this.button33.UseVisualStyleBackColor = false;
+            this.button33.Click += new System.EventHandler(this.button33_Click);
             // 
             // tabPage3
             // 
@@ -1883,6 +1985,10 @@
             // tabPage7
             // 
             this.tabPage7.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(35)))), ((int)(((byte)(35)))), ((int)(((byte)(35)))));
+            this.tabPage7.Controls.Add(this.checkBox29);
+            this.tabPage7.Controls.Add(this.checkBox26);
+            this.tabPage7.Controls.Add(this.textBox7);
+            this.tabPage7.Controls.Add(this.button31);
             this.tabPage7.Controls.Add(this.checkBox22);
             this.tabPage7.Controls.Add(this.checkBox16);
             this.tabPage7.Controls.Add(this.label35);
@@ -1896,6 +2002,59 @@
             this.tabPage7.Size = new System.Drawing.Size(539, 386);
             this.tabPage7.TabIndex = 6;
             this.tabPage7.Text = "Servers";
+            // 
+            // checkBox29
+            // 
+            this.checkBox29.AutoSize = true;
+            this.checkBox29.Location = new System.Drawing.Point(189, 23);
+            this.checkBox29.Name = "checkBox29";
+            this.checkBox29.Size = new System.Drawing.Size(104, 17);
+            this.checkBox29.TabIndex = 45;
+            this.checkBox29.Text = "Allow Duplicates";
+            this.toolTip1.SetToolTip(this.checkBox29, "Filter the LAN Servers list to the format of the server. You must refresh the ser" +
+        "ver list for this change to take effect.");
+            this.checkBox29.UseVisualStyleBackColor = true;
+            // 
+            // checkBox26
+            // 
+            this.checkBox26.AutoSize = true;
+            this.checkBox26.Checked = true;
+            this.checkBox26.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.checkBox26.Location = new System.Drawing.Point(294, 23);
+            this.checkBox26.Name = "checkBox26";
+            this.checkBox26.Size = new System.Drawing.Size(66, 17);
+            this.checkBox26.TabIndex = 44;
+            this.checkBox26.Text = "Secured";
+            this.toolTip1.SetToolTip(this.checkBox26, "Filter the LAN Servers list to the format of the server. You must refresh the ser" +
+        "ver list for this change to take effect.");
+            this.checkBox26.UseVisualStyleBackColor = true;
+            this.checkBox26.CheckedChanged += new System.EventHandler(this.checkBox26_CheckedChanged);
+            // 
+            // textBox7
+            // 
+            this.textBox7.Location = new System.Drawing.Point(186, 359);
+            this.textBox7.MaxLength = 15;
+            this.textBox7.Name = "textBox7";
+            this.textBox7.Size = new System.Drawing.Size(98, 20);
+            this.textBox7.TabIndex = 43;
+            this.textBox7.Visible = false;
+            this.textBox7.WordWrap = false;
+            this.textBox7.KeyDown += new System.Windows.Forms.KeyEventHandler(this.textBox7_KeyDown);
+            this.textBox7.KeyPress += new System.Windows.Forms.KeyPressEventHandler(this.textBox7_KeyPress);
+            // 
+            // button31
+            // 
+            this.button31.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.button31.BackColor = System.Drawing.Color.White;
+            this.button31.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button31.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.button31.Location = new System.Drawing.Point(290, 358);
+            this.button31.Name = "button31";
+            this.button31.Size = new System.Drawing.Size(78, 23);
+            this.button31.TabIndex = 42;
+            this.button31.Text = "Add Server";
+            this.button31.UseVisualStyleBackColor = false;
+            this.button31.Click += new System.EventHandler(this.button31_Click);
             // 
             // checkBox22
             // 
@@ -1913,7 +2072,7 @@
             // checkBox16
             // 
             this.checkBox16.AutoSize = true;
-            this.checkBox16.Location = new System.Drawing.Point(383, 23);
+            this.checkBox16.Location = new System.Drawing.Point(362, 23);
             this.checkBox16.Name = "checkBox16";
             this.checkBox16.Size = new System.Drawing.Size(148, 17);
             this.checkBox16.TabIndex = 40;
@@ -1982,8 +2141,10 @@
             this.columnHeader1,
             this.columnHeader2,
             this.columnHeader3,
-            this.columnHeader4});
+            this.columnHeader4,
+            this.columnHeader5});
             this.listView1.ForeColor = System.Drawing.Color.White;
+            this.listView1.FullRowSelect = true;
             this.listView1.HeaderStyle = System.Windows.Forms.ColumnHeaderStyle.Nonclickable;
             this.listView1.HideSelection = false;
             this.listView1.Location = new System.Drawing.Point(8, 53);
@@ -2014,13 +2175,17 @@
             // 
             this.columnHeader3.Text = "Map";
             this.columnHeader3.TextAlign = System.Windows.Forms.HorizontalAlignment.Center;
-            this.columnHeader3.Width = 149;
+            this.columnHeader3.Width = 119;
             // 
             // columnHeader4
             // 
             this.columnHeader4.Text = "Launcher Version";
             this.columnHeader4.TextAlign = System.Windows.Forms.HorizontalAlignment.Center;
-            this.columnHeader4.Width = 106;
+            this.columnHeader4.Width = 74;
+            // 
+            // columnHeader5
+            // 
+            this.columnHeader5.Text = "Ping";
             // 
             // tabPage5
             // 
@@ -2046,7 +2211,9 @@
             // 
             // panel6
             // 
+            this.panel6.AutoScroll = true;
             this.panel6.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(40)))), ((int)(((byte)(40)))), ((int)(((byte)(40)))));
+            this.panel6.Controls.Add(this.checkBox27);
             this.panel6.Controls.Add(this.label43);
             this.panel6.Controls.Add(this.button24);
             this.panel6.Controls.Add(this.button23);
@@ -2063,10 +2230,21 @@
             this.panel6.Size = new System.Drawing.Size(511, 300);
             this.panel6.TabIndex = 0;
             // 
+            // checkBox27
+            // 
+            this.checkBox27.AutoSize = true;
+            this.checkBox27.Location = new System.Drawing.Point(18, 277);
+            this.checkBox27.Name = "checkBox27";
+            this.checkBox27.Size = new System.Drawing.Size(199, 17);
+            this.checkBox27.TabIndex = 12;
+            this.checkBox27.Text = "Clear Persistence/Datastore on Host";
+            this.checkBox27.UseVisualStyleBackColor = true;
+            this.checkBox27.CheckedChanged += new System.EventHandler(this.checkBox27_CheckedChanged);
+            // 
             // label43
             // 
             this.label43.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
-            this.label43.Location = new System.Drawing.Point(195, 194);
+            this.label43.Location = new System.Drawing.Point(195, 203);
             this.label43.Name = "label43";
             this.label43.Size = new System.Drawing.Size(303, 21);
             this.label43.TabIndex = 11;
@@ -2077,7 +2255,7 @@
             // 
             this.button24.BackColor = System.Drawing.Color.White;
             this.button24.ForeColor = System.Drawing.Color.Black;
-            this.button24.Location = new System.Drawing.Point(372, 218);
+            this.button24.Location = new System.Drawing.Point(372, 227);
             this.button24.Name = "button24";
             this.button24.Size = new System.Drawing.Size(126, 28);
             this.button24.TabIndex = 10;
@@ -2089,7 +2267,7 @@
             // 
             this.button23.BackColor = System.Drawing.Color.White;
             this.button23.ForeColor = System.Drawing.Color.Black;
-            this.button23.Location = new System.Drawing.Point(372, 252);
+            this.button23.Location = new System.Drawing.Point(372, 261);
             this.button23.Name = "button23";
             this.button23.Size = new System.Drawing.Size(126, 28);
             this.button23.TabIndex = 9;
@@ -2100,7 +2278,7 @@
             // checkBox17
             // 
             this.checkBox17.AutoSize = true;
-            this.checkBox17.Location = new System.Drawing.Point(18, 263);
+            this.checkBox17.Location = new System.Drawing.Point(18, 254);
             this.checkBox17.Name = "checkBox17";
             this.checkBox17.Size = new System.Drawing.Size(143, 17);
             this.checkBox17.TabIndex = 8;
@@ -2111,7 +2289,7 @@
             // checkBox12
             // 
             this.checkBox12.AutoSize = true;
-            this.checkBox12.Location = new System.Drawing.Point(18, 240);
+            this.checkBox12.Location = new System.Drawing.Point(18, 231);
             this.checkBox12.Name = "checkBox12";
             this.checkBox12.Size = new System.Drawing.Size(130, 17);
             this.checkBox12.TabIndex = 7;
@@ -2122,7 +2300,7 @@
             // checkBox11
             // 
             this.checkBox11.AutoSize = true;
-            this.checkBox11.Location = new System.Drawing.Point(18, 217);
+            this.checkBox11.Location = new System.Drawing.Point(18, 208);
             this.checkBox11.Name = "checkBox11";
             this.checkBox11.Size = new System.Drawing.Size(115, 17);
             this.checkBox11.TabIndex = 6;
@@ -2133,7 +2311,7 @@
             // checkBox9
             // 
             this.checkBox9.AutoSize = true;
-            this.checkBox9.Location = new System.Drawing.Point(18, 194);
+            this.checkBox9.Location = new System.Drawing.Point(18, 185);
             this.checkBox9.Name = "checkBox9";
             this.checkBox9.Size = new System.Drawing.Size(111, 17);
             this.checkBox9.TabIndex = 5;
@@ -2144,7 +2322,7 @@
             // checkBox8
             // 
             this.checkBox8.AutoSize = true;
-            this.checkBox8.Location = new System.Drawing.Point(18, 171);
+            this.checkBox8.Location = new System.Drawing.Point(18, 162);
             this.checkBox8.Name = "checkBox8";
             this.checkBox8.Size = new System.Drawing.Size(98, 17);
             this.checkBox8.TabIndex = 4;
@@ -2155,7 +2333,7 @@
             // checkBox6
             // 
             this.checkBox6.AutoSize = true;
-            this.checkBox6.Location = new System.Drawing.Point(18, 148);
+            this.checkBox6.Location = new System.Drawing.Point(18, 139);
             this.checkBox6.Name = "checkBox6";
             this.checkBox6.Size = new System.Drawing.Size(108, 17);
             this.checkBox6.TabIndex = 2;
@@ -2166,7 +2344,7 @@
             // label26
             // 
             this.label26.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F);
-            this.label26.Location = new System.Drawing.Point(15, 50);
+            this.label26.Location = new System.Drawing.Point(15, 43);
             this.label26.Name = "label26";
             this.label26.Size = new System.Drawing.Size(483, 88);
             this.label26.TabIndex = 1;
@@ -2176,11 +2354,11 @@
             // 
             this.label25.AutoSize = true;
             this.label25.Font = new System.Drawing.Font("Microsoft Sans Serif", 18F);
-            this.label25.Location = new System.Drawing.Point(132, 13);
+            this.label25.Location = new System.Drawing.Point(135, 10);
             this.label25.Name = "label25";
-            this.label25.Size = new System.Drawing.Size(247, 29);
+            this.label25.Size = new System.Drawing.Size(244, 29);
             this.label25.TabIndex = 0;
-            this.label25.Text = "ReBlox Datastore File";
+            this.label25.Text = "ReLive Datastore File";
             this.label25.TextAlign = System.Drawing.ContentAlignment.TopCenter;
             // 
             // openFileDialog1
@@ -2285,17 +2463,6 @@
             this.button28.Visible = false;
             this.button28.Click += new System.EventHandler(this.button28_Click);
             // 
-            // pictureBox2
-            // 
-            this.pictureBox2.BackColor = System.Drawing.Color.Transparent;
-            this.pictureBox2.Location = new System.Drawing.Point(206, 18);
-            this.pictureBox2.Name = "pictureBox2";
-            this.pictureBox2.Size = new System.Drawing.Size(127, 34);
-            this.pictureBox2.SizeMode = System.Windows.Forms.PictureBoxSizeMode.StretchImage;
-            this.pictureBox2.TabIndex = 37;
-            this.pictureBox2.TabStop = false;
-            this.pictureBox2.Visible = false;
-            // 
             // saveFileDialog1
             // 
             this.saveFileDialog1.DefaultExt = "rbcf";
@@ -2309,18 +2476,16 @@
             this.openFileDialog2.Filter = "RBCF files|*.rbcf";
             this.openFileDialog2.Title = "Import a character from";
             // 
-            // label45
+            // pictureBox2
             // 
-            this.label45.AutoSize = true;
-            this.label45.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.label45.Font = new System.Drawing.Font("Microsoft Sans Serif", 10F, System.Drawing.FontStyle.Underline);
-            this.label45.ForeColor = System.Drawing.Color.DodgerBlue;
-            this.label45.Location = new System.Drawing.Point(285, 336);
-            this.label45.Name = "label45";
-            this.label45.Size = new System.Drawing.Size(95, 17);
-            this.label45.TabIndex = 34;
-            this.label45.Text = "Privacy Policy";
-            this.label45.Click += new System.EventHandler(this.label45_Click);
+            this.pictureBox2.BackColor = System.Drawing.Color.Transparent;
+            this.pictureBox2.Location = new System.Drawing.Point(212, 16);
+            this.pictureBox2.Name = "pictureBox2";
+            this.pictureBox2.Size = new System.Drawing.Size(127, 34);
+            this.pictureBox2.SizeMode = System.Windows.Forms.PictureBoxSizeMode.StretchImage;
+            this.pictureBox2.TabIndex = 37;
+            this.pictureBox2.TabStop = false;
+            this.pictureBox2.Visible = false;
             // 
             // Form1
             // 
@@ -2356,9 +2521,7 @@
             this.KeyPreview = true;
             this.MaximizeBox = false;
             this.Name = "Form1";
-            this.Text = "ReBlox";
-            this.Activated += new System.EventHandler(this.Form1_Activated);
-            this.Deactivate += new System.EventHandler(this.Form1_Deactivate);
+            this.Text = "ReLive";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.Form1_FormClosing);
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.Form1_FormClosed);
             this.Load += new System.EventHandler(this.Form1_Load);
@@ -2480,7 +2643,7 @@
         private System.Windows.Forms.Panel LeftLegPanel;
         private System.Windows.Forms.Panel RightLegPanel;
         private System.Windows.Forms.Label label24;
-        private System.Windows.Forms.TabControl tabControl1;
+        private ReBloxLauncher.TabControlExtra tabControl1;
         private System.Windows.Forms.TabPage tabPage1;
         private System.Windows.Forms.TabPage tabPage2;
         private System.Windows.Forms.TabPage tabPage3;
@@ -2582,6 +2745,17 @@
         private System.Windows.Forms.OpenFileDialog openFileDialog2;
         private System.Windows.Forms.CheckBox checkBox25;
         private System.Windows.Forms.Label label45;
+        private System.Windows.Forms.Button button31;
+        private System.Windows.Forms.TextBox textBox7;
+        private System.Windows.Forms.Button button32;
+        private System.Windows.Forms.CheckBox checkBox26;
+        private System.Windows.Forms.Button button34;
+        private System.Windows.Forms.Button button33;
+        private System.Windows.Forms.CheckBox checkBox27;
+        private System.Windows.Forms.Label label46;
+        private System.Windows.Forms.ColumnHeader columnHeader5;
+        private System.Windows.Forms.CheckBox checkBox28;
+        private System.Windows.Forms.CheckBox checkBox29;
     }
 }
 
