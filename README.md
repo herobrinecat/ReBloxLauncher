@@ -1,4 +1,6 @@
-# <div align="center"><img src="https://raw.githubusercontent.com/herobrinecat/ReBloxLauncher/refs/heads/master/ReBloxIcon.png" alt="A logo of ReLive" width="75" height="75"><h3>ReLive</h3></div>
+# <div align="center"><img src="https://raw.githubusercontent.com/herobrinecat/ReBloxLauncher/refs/heads/master/ReBloxIcon.png" alt="A logo of ReLive" width="75" height="75"><h3>ReLive</h3>
+<p align="center">(formerly ReBlox)</p>
+</div>
 
 A launcher revival for old ROBLOX that is built from scratch and currently under development.
 
