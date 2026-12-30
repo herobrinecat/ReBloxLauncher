@@ -12143,45 +12143,63 @@ app.post("/v1/batch", (req, res) => {
     res.setHeader("content-type", "application/json; charset=utf-8")
     res.setHeader("cache-control", "no-cache")
     var unfinishedstring = "{ \"data\": ["
-    for (var i = 0; i != Object.keys(req.body).length; i++) {
-        if (req.body[i]["type"] == "AvatarHeadShot") {
-            if (i + 1 == Object.keys(req.body).length) {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/headshot-thumbnail/image?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" }"
-            }
-            else {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/headshot-thumbnail/image?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" },"
-            }
-        }
-        else if (req.body[i]["type"] == "Avatar") {
-            if (i + 1 == Object.keys(req.body).length) {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/Thumbs/Avatar.ashx?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" }"
-            }
-            else {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/Thumbs/Avatar.ashx?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" },"
-            }
-        }
-        else if (req.body[i]["type"] == "GameIcon") {
-            if (filesystem.existsSync("./games.json")) {
-                var json = JSON.parse(filesystem.readFileSync("./games.json", "utf8"))
+    if (Array.isArray(req.body)) {
+        var keys = Object.keys(req.body)
+        var keyslength = keys.length
 
-                var found = false
-                json.forEach((game) => {
-                    if (game["id"] == req.body[i]["targetId"]) {
-                        found = true
-                        if (filesystem.existsSync("./icons/" + game["rootPlaceId"] + ".png")) {
-                            if (i + 1 == Object.keys(req.body).length) {
-                                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx/?assetId=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" }"
+        if (keyslength > 100) {
+            res.status(413).json({ errors: [{ code: 413, message: "Request too large" }] })
+            return
+        }
+
+        for (var i = 0; i != keyslength; i++) {
+            if (req.body[i]["type"] == "AvatarHeadShot") {
+                if (i + 1 == keyslength) {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/headshot-thumbnail/image?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" }"
+                }
+                else {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/headshot-thumbnail/image?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" },"
+                }
+            }
+            else if (req.body[i]["type"] == "Avatar") {
+                if (i + 1 == keyslength) {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/Thumbs/Avatar.ashx?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" }"
+                }
+                else {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://reblox.zip/Thumbs/Avatar.ashx?userId=" + req.body[i].targetId + "\", \"version\": \"TN3\" },"
+                }
+            }
+            else if (req.body[i]["type"] == "GameIcon") {
+                if (filesystem.existsSync("./games.json")) {
+                    var json = JSON.parse(filesystem.readFileSync("./games.json", "utf8"))
+
+                    var found = false
+                    json.forEach((game) => {
+                        if (game["id"] == req.body[i]["targetId"]) {
+                            found = true
+                            if (filesystem.existsSync("./icons/" + game["rootPlaceId"] + ".png")) {
+                                if (i + 1 == keyslength) {
+                                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx/?assetId=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" }"
+                                }
+                                else {
+                                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx/?assetId=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" },"
+                                }
                             }
-                            else {
-                                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://www.reblox.zip/Thumbs/GameIcon.ashx/?assetId=" + game["rootPlaceId"] + "&wd=700&ht=700&fmt=png\", \"version\": \"TN3\" },"
-                            }
+                            return
                         }
-                        return
-                    }
-                })
+                    })
 
-                if (found == false) {
-                    if (i + 1 == Object.keys(req.body).length) {
+                    if (found == false) {
+                        if (i + 1 == keyslength) {
+                            unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/gameicon.png\", \"version\": \"TN3\" }"
+                        }
+                        else {
+                            unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/gameicon.png\", \"version\": \"TN3\" },"
+                        }
+                    }
+                }
+                else {
+                    if (i + 1 == keyslength) {
                         unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/gameicon.png\", \"version\": \"TN3\" }"
                     }
                     else {
@@ -12189,36 +12207,31 @@ app.post("/v1/batch", (req, res) => {
                     }
                 }
             }
-            else {
-                if (i + 1 == Object.keys(req.body).length) {
-                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/gameicon.png\", \"version\": \"TN3\" }"
+            else if (req.body[i]["type"] == "Asset") {
+                if (i + 1 == keyslength) {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" }"
                 }
                 else {
-                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/gameicon.png\", \"version\": \"TN3\" },"
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" },"
                 }
             }
-        }
-        else if (req.body[i]["type"] == "Asset") {
-            if (i + 1 == Object.keys(req.body).length) {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" }"
+            else if (req.body[i]["type"] == "AutoGeneratedAsset") {
+                if (i + 1 == keyslength) {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" }"
+                }
+                else {
+                    unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" },"
+                }
             }
             else {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" },"
+                console.log("\x1b[34m%s\x1b[0m", "<STUB> Unknown type: " + req.body[i]["type"])
             }
         }
-        else if (req.body[i]["type"] == "AutoGeneratedAsset") {
-            if (i + 1 == Object.keys(req.body).length) {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" }"
-            }
-            else {
-                unfinishedstring += " {\"requestId\": \"" + req.body[i].requestId + "\", \"errorCode\": 0, \"errorMessage\": \"\", \"targetId\": " + req.body[i].targetId + ", \"state\": \"Completed\", \"imageUrl\": \"http://assetgame.reblox.zip/Game/Tools/ThumbnailAsset.ashx?aid=" + req.body[i]["targetId"] + "&wd=" + req.body[i]["size"].split("x")[0] + "&ht=" + req.body[i]["size"].split("x")[1] + "&fmt=png\", \"version\": \"TN3\" },"
-            }
-        }
-        else {
-            console.log("\x1b[34m%s\x1b[0m", "<STUB> Unknown type: " + req.body[i]["type"])
-        }
+        res.status(200).send(unfinishedstring + " ] }")
     }
-    res.status(200).send(unfinishedstring + " ] }")
+    else {
+        res.status(400).send("{\"errors\":[{\"code\": 1, \"message\": \"Request is not in the correct format\"}]}")
+    }
 })
 
 app.get("/headshot-thumbnail/image", (req, res) => {
