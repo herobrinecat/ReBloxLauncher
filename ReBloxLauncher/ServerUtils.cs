@@ -208,7 +208,7 @@ namespace ReBloxLauncher
                 {
                     if ((is2020joinScript == false && File.Exists(datafolder + @"\keys\private.txt") == true) || (is2020joinScript == true && File.Exists(datafolder + @"\keys\privateRBXSIG2.txt")))
                     {
-                        string currentUTCDate = DateTime.UtcNow.ToString("G");
+                        string currentUTCDate = DateTime.UtcNow.ToString("G", CultureInfo.GetCultureInfo("en-US"));
 
                         string signature1Raw = "";
                         string signature2Raw = "";
@@ -422,7 +422,7 @@ namespace ReBloxLauncher
             catch { return false; }
         }
 
-        public static bool TimestampFresh(byte[] ts, int toleranceSeconds = 2)
+        public static bool TimestampFresh(byte[] ts, int toleranceSeconds = 10)
         {
             if (ts == null || ts.Length != 7) return false;
             try
@@ -477,7 +477,6 @@ namespace ReBloxLauncher
                                     client.Close();
                                     continue;
                                 }
-                                client.ReceiveTimeout = 0;
                             }
 
                             if (IsBanned(remote))
@@ -541,7 +540,7 @@ namespace ReBloxLauncher
                                                 else if (buffer[4] == 0x47 && buffer[5] == 0x55 && buffer[6] == 0x53)
                                                 {
                                                     TelemetryHandler.LogText(0, "Sending user settings to " + remote, "ServerUtils");
-                                                    stream.Write(Encoding.UTF8.GetBytes("{\"username\": \"" + Properties.Settings.Default.username + "\", \"id\": " + Properties.Settings.Default.UserId + ", \"accountOver13\": " + Properties.Settings.Default.AccountOver13 + ", \"membership\": \"" + Properties.Settings.Default.Membership.Replace(" ", "") + "\"}"), 0, Encoding.UTF8.GetBytes("{\"username\": \"" + Properties.Settings.Default.username + "\", \"id\": " + Properties.Settings.Default.UserId + ", \"accountOver13\": " + Properties.Settings.Default.AccountOver13 + ", \"membership\": \"" + Properties.Settings.Default.Membership.Replace(" ", "") + "\"}").Length);
+                                                    stream.Write(Encoding.UTF8.GetBytes("{\"username\": \"" + Properties.Settings.Default.username + "\", \"id\": " + Properties.Settings.Default.UserId + ", \"accountOver13\": " + Properties.Settings.Default.AccountOver13.ToString().ToLower() + ", \"membership\": \"" + Properties.Settings.Default.Membership.Replace(" ", "") + "\"}"), 0, Encoding.UTF8.GetBytes("{\"username\": \"" + Properties.Settings.Default.username + "\", \"id\": " + Properties.Settings.Default.UserId + ", \"accountOver13\": " + Properties.Settings.Default.AccountOver13 + ", \"membership\": \"" + Properties.Settings.Default.Membership.Replace(" ", "") + "\"}").Length); ;
                                                     TelemetryHandler.LogText(0, "User settings has been sent to the server!", "ServerUtils");
                                                     client.Close();
                                                 }
@@ -597,8 +596,7 @@ namespace ReBloxLauncher
                                                                 assetPacks[i] = null;
                                                             }
                                                         }
-                                                        parsedAssetPacks = string.Join("|", assetPacks);
-                                                        parsedAssetPacks = parsedAssetPacks.Replace("||", "|");
+                                                        parsedAssetPacks = string.Join("|", assetPacks.Where(p => !string.IsNullOrEmpty(p)));
                                                         //The most ridiculous code you'll ever see
                                                         result = GzipCompress(Encoding.UTF8.GetBytes(Convert.ToBase64String(Encoding.UTF8.GetBytes(parsedAssetPacks))));
                                                     }
@@ -952,7 +950,7 @@ namespace ReBloxLauncher
                                                                 }
                                                                 else
                                                                 {
-                                                                    TelemetryHandler.LogText(0, "Ignoring " + ipEndPoint.Address.ToString() + " due to an invalid timestamp received.", "ServerList");
+                                                                    TelemetryHandler.LogText(0, "Ignoring " + ipEndPoint.Address.ToString() + " due to an invalid timestamp received. (expected " + timestampGenerated + ", got " + BitConverter.ToString(timestamp).Replace("-", "") + ")", "ServerList");
                                                                 }
                                                             }
                                                             else
@@ -1012,31 +1010,45 @@ namespace ReBloxLauncher
             }
         }
 
-        public async static void StopListServer()
+        public static void StopListServer()
         {
             if (serverOn == true)
             {
-                while (serverUdpClient.Client.Connected)
-                {
-                    await Task.Delay(50);
-                }
+                serverOn = false;
                 serverUdpClient.Close();
                 serverUdpClient = null;
             }
-            serverOn = false;
+            
         }
 
         //SOAP server
 
-        public static bool isSOAPReady()
+        public static async Task<bool> WaitForSOAPAsync(Process rcc, int timeoutMs = 30000)
         {
-            for (int i = 0; i < 16; i++)
+            Stopwatch sw = Stopwatch.StartNew();
+            Exception lastError = null;
+
+            while (sw.ElapsedMilliseconds < timeoutMs)
             {
-                if (SOAP.HelloWorld(64989, "reblox.zip", "127.0.0.1", false).Contains("Hello World"))
+                if (rcc != null && rcc.HasExited)
                 {
-                    return true;
+                    TelemetryHandler.LogText(2, "RCCService exited before SOAP was ready.", "ServerUtils");
+                    return false;
                 }
+
+                try
+                {
+                    string reply = await Task.Run(() => SOAP.HelloWorld(64989, "reblox.zip", "127.0.0.1", false));
+                    if (reply != null && reply.Contains("Hello World")) return true;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                }
+
+                await Task.Delay(250);
             }
+
             return false;
         }
     }

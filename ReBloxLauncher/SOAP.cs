@@ -18,6 +18,7 @@ namespace ReBloxLauncher
             {
                 WebRequest w = base.GetWebRequest(address);
                 w.Timeout = (int)Math.Floor(TimeSpan.FromSeconds(3).TotalMilliseconds);
+                w.Proxy = null;
                 return w;
             }
         }
@@ -53,91 +54,41 @@ namespace ReBloxLauncher
                     webClient.Headers.Add("SOAPAction", action);
                     return isRBXGS ? webClient.UploadString($"http://{ip}/RBXGS/WebService.dll", data) : webClient.UploadString($"http://{ip}:{servicePort}", data);
                 }
-                catch (WebException ex1)
+                catch (WebException ex)
                 {
-                    Console.WriteLine($"<ERROR> Error whilst sending {action} request to service port {servicePort.ToString()}: {ex1.Message}");
+                    string body = "";
                     try
                     {
-                        if (ex1.Response == null)
-                            return "Error";
-                        using (Stream responseStream = ex1.Response.GetResponseStream())
-                        {
-                            using (StreamReader streamReader = new StreamReader(responseStream))
-                            {
-                                int num2 = (int)MessageBox.Show(streamReader.ReadToEnd());
-                                return streamReader.ReadToEnd();
-                            }
-                        }
+                        if (ex.Response != null)
+                            using (StreamReader reader = new StreamReader(ex.Response.GetResponseStream()))
+                                body = reader.ReadToEnd();
                     }
-                    catch (WebException)
-                    {
-                        return "Error";
-                    }
+                    catch (Exception) { }
+                    
+                    if (action != "HelloWorld")
+                        TelemetryHandler.LogText(2, $"<ERROR> Error whilst sending {action} request to service port {servicePort}: {ex.Message}", "SOAP");
+                    return "Error";
                 }
             }
         }
 
-        // Token: 0x06000004 RID: 4 RVA: 0x000022BC File Offset: 0x000004BC
         private static string ParseArguments(List<LuaValueNew> args = null, bool rbxgsMode = false)
         {
-            if (args == null)
+            if (args == null || !rbxgsMode) return "";
+
+            StringBuilder sb = new StringBuilder();
+            foreach (LuaValueNew a in args)
             {
-                return "";
+                string value = Convert.ToString((object)a.value, System.Globalization.CultureInfo.InvariantCulture);
+                sb.Append($"<ns1:LuaValue><ns1:type>{a.type}</ns1:type><ns1:value>{Esc(value)}</ns1:value></ns1:LuaValue>");
             }
-            if (rbxgsMode)
-            {
-                string text = "";
-                foreach (LuaValueNew luaValueNew in args)
-                {
-                    CallSite<Func<CallSite, object, string, object>> callsite1 = null;
-                    CallSite<Func<CallSite, string, object, object>> callsite2 = null;
-                    CallSite<Func<CallSite, object, string>> callsite3 = null;
-                    CallSite<Func<CallSite, string, object, object>> callsite4 = null;
-                    if (callsite3 == null)
-                    {
-                        callsite3 = CallSite<Func<CallSite, object, string>>.Create(Binder.Convert(CSharpBinderFlags.ConvertExplicit, typeof(string), typeof(SOAP)));
-                    }
-                    Func<CallSite, object, string> target = callsite3.Target;
-                    CallSite<Func<CallSite, object, string>> p__ = callsite3;
-                    if (callsite2 == null)
-                    {
-                        callsite2 = CallSite<Func<CallSite, string, object, object>>.Create(Binder.BinaryOperation(CSharpBinderFlags.None, ExpressionType.AddAssign, typeof(SOAP), new CSharpArgumentInfo[]
-                        {
-                            CSharpArgumentInfo.Create(CSharpArgumentInfoFlags.UseCompileTimeType, null),
-                            CSharpArgumentInfo.Create(CSharpArgumentInfoFlags.None, null)
-                        }));
-                    }
-                    Func<CallSite, string, object, object> target2 = callsite2.Target;
-                    CallSite<Func<CallSite, string, object, object>> p__2 = callsite2;
-                    string arg = text;
-                    if (callsite1 == null)
-                    {
-                        callsite1 = CallSite<Func<CallSite, object, string, object>>.Create(Binder.BinaryOperation(CSharpBinderFlags.None, ExpressionType.Add, typeof(SOAP), new CSharpArgumentInfo[]
-                        {
-                            CSharpArgumentInfo.Create(CSharpArgumentInfoFlags.None, null),
-                            CSharpArgumentInfo.Create(CSharpArgumentInfoFlags.UseCompileTimeType | CSharpArgumentInfoFlags.Constant, null)
-                        }));
-                    }
-                    Func<CallSite, object, string, object> target3 = callsite1.Target;
-                    CallSite<Func<CallSite, object, string, object>> p__3 = callsite1;
-                    if (callsite4 == null)
-                    {
-                        callsite4 = CallSite<Func<CallSite, string, object, object>>.Create(Binder.BinaryOperation(CSharpBinderFlags.None, ExpressionType.Add, typeof(SOAP), new CSharpArgumentInfo[]
-                        {
-                            CSharpArgumentInfo.Create(CSharpArgumentInfoFlags.UseCompileTimeType, null),
-                            CSharpArgumentInfo.Create(CSharpArgumentInfoFlags.None, null)
-                        }));
-                    }
-                    text = target(p__, target2(p__2, arg, target3(p__3, callsite4.Target(callsite4, "<ns1:LuaValue><ns1:type>" + luaValueNew.type + "</ns1:type><ns1:value>", luaValueNew.value), "</ns1:value></ns1:LuaValue>")));
-                }
-                return text;
-            }
-            return "";
+            return sb.ToString();
         }
 
+        private static string Esc(string s) => System.Security.SecurityElement.Escape(s ?? "");
         private static string CreateScriptExecutionModel(Script script = null, bool rbxgsMode = false)
         {
-            return rbxgsMode ? $"<environmentID>{script.environmentID}</environmentID><script>{script.script.Replace("<", "&lt;").Replace("&", "&amp;")}</script><arguments><count>{script.arguments.Count.ToString()}</count><items soapenc:arrayType=\"roblox:LuaValue1[0]\">{SOAP.ParseArguments(script.arguments, true)}</items></arguments><name>{script.name}</name>" : $"<ns1:script>\r\n\t\t\t<ns1:name>{script.name}</ns1:name>\r\n\t\t\t<ns1:script>{script.script.Replace("<", "&lt;").Replace("&", "&amp;")}</ns1:script>\r\n\t\t\t<ns1:arguments>{SOAP.ParseArguments(script.arguments)}</ns1:arguments></ns1:script>";
+            return rbxgsMode ? $"<environmentID>{script.environmentID}</environmentID><script>{Esc(script.script)}</script><arguments><count>{script.arguments?.Count ?? 0}</count><items soapenc:arrayType=\"roblox:LuaValue1[0]\">{SOAP.ParseArguments(script.arguments, true)}</items></arguments><name>{Esc(script.name)}</name>" : $"<ns1:script>\r\n\t\t\t<ns1:name>{Esc(script.name)}</ns1:name>\r\n\t\t\t<ns1:script>{Esc(script.script)}</ns1:script>\r\n\t\t\t<ns1:arguments>{SOAP.ParseArguments(script.arguments)}</ns1:arguments></ns1:script>";
         }
 
         public static string Execute(int servicePort = 64989, string jobID = "Test", Script script = null, string url = "roblox.com", string ip = "127.0.0.1", bool rbxgsMode = false)
