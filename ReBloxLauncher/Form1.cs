@@ -84,8 +84,7 @@ namespace ReBloxLauncher
         string versionForRCCService = String.Empty;
         int fadeImageNumber = 0;
         int currentImage = 0;
-        bool dirtyImage = false;
-        bool dirtyImageMain = false;
+        readonly List<int> usableImages = new List<int>();
         float opacity = 0.0F;
         bool linuxAsWindows = false;
         bool rendering = false;
@@ -106,7 +105,7 @@ namespace ReBloxLauncher
         string[] loadedFeatures = new string[] { };
         public bool allowImages = false;
         bool newAvatarURL = false;
-        List<Process> clientProcesses = new List<Process>();
+        readonly ProcessTracker clientProcesses = new ProcessTracker();
         System.Timers.Timer timerClient = new System.Timers.Timer(1000);
         List<string> acknowlodgedWarningVersion = new List<string>();
         bool requiresSOAP = false;
@@ -124,6 +123,13 @@ namespace ReBloxLauncher
         const double CrossfadeMs = 3000;
         const int FadeDurationMs = 3000;
         long statusVersion;
+        private int launchGate = 0;
+        private int saveGate = 0;
+
+        private bool TryBeginLaunch() => Interlocked.CompareExchange(ref launchGate, 1, 0) == 0;
+        private void EndLaunch() => Interlocked.Exchange(ref launchGate, 0);
+        private bool TryBeginSave() => Interlocked.CompareExchange(ref saveGate, 1, 0) == 0;
+        private void EndSave() => Interlocked.Exchange(ref saveGate, 0);
         //Functions
         [DllImport("Gdi32.dll", EntryPoint = "CreateRoundRectRgn")]
         private static extern IntPtr CreateRoundRectRgn(
@@ -1036,8 +1042,8 @@ namespace ReBloxLauncher
             {
                 if (useNewImageFadeForClients)
                 {
-                    panel7.Visible = true; 
-                    pictureBox1.Visible = false; 
+                    panel7.Visible = true;
+                    pictureBox1.Visible = false;
                     panel7.GetType().GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(panel7, true, null);
                 }
 
@@ -1900,7 +1906,7 @@ namespace ReBloxLauncher
                 {
                     if ((is2020joinScript == false && File.Exists(datafolder + @"\keys\private.txt") == true) || (is2020joinScript == true && File.Exists(datafolder + @"\keys\privateRBXSIG2.txt")))
                     {
-                        string currentUTCDate = DateTime.UtcNow.ToString("G");
+                        string currentUTCDate = DateTime.UtcNow.ToString("G", CultureInfo.GetCultureInfo("en-US"));
 
                         string signature1Raw = "";
                         string signature2Raw = "";
@@ -3010,55 +3016,22 @@ namespace ReBloxLauncher
 
         private void TimerClient_Elapsed(object sender, System.Timers.ElapsedEventArgs e)
         {
-            if (clientProcesses.Count > 0)
-            {
-                Process[] studios = Process.GetProcessesByName("RobloxStudioBeta");
-                Process[] players = Process.GetProcessesByName("RobloxPlayerBeta");
+            if (clientProcesses.Count == 0) return;
 
-                for (int i = 0; i < studios.Length; i++)
+            int myId;
+            using (Process me = Process.GetCurrentProcess()) myId = me.Id;
+
+            foreach (string name in new[] { "RobloxStudioBeta", "RobloxPlayerBeta" })
+            {
+                foreach (Process p in Process.GetProcessesByName(name))
                 {
-                    if (clientProcesses.Any(process => process.Id == studios[i].Id) == false)
+                    var parent = ParentProcessUtilities.GetParentProcess(p.Id);
+                    if (parent == null || parent.Id == myId) continue;
+
+                    if (clientProcesses.TryAddChild(p, parent.Id))
                     {
-                        var parent = ParentProcessUtilities.GetParentProcess(studios[i].Id);
-                        if (parent != null)
-                        {
-                            if (parent.Id != Process.GetCurrentProcess().Id)
-                            {
-                                for (int y = 0; y < clientProcesses.Count; y++)
-                                {
-                                    if (parent.Id == clientProcesses[y].Id)
-                                    {
-                                        studios[i].EnableRaisingEvents = true;
-                                        studios[i].Exited += Roblox_Exited;
-                                        clientProcesses.Add(studios[i]);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                for (int i = 0; i < players.Length; i++)
-                {
-                    if (clientProcesses.Any(process => process.Id == players[i].Id) == false)
-                    {
-                        var parent = ParentProcessUtilities.GetParentProcess(players[i].Id);
-                        if (parent != null)
-                        {
-                            if (parent.Id != Process.GetCurrentProcess().Id)
-                            {
-                                for (int y = 0; y < clientProcesses.Count; y++)
-                                {
-                                    if (parent.Id == clientProcesses[y].Id)
-                                    {
-                                        players[i].EnableRaisingEvents = true;
-                                        players[i].Exited += Roblox_Exited;
-                                        clientProcesses.Add(players[i]);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
+                        p.Exited += Roblox_Exited;
+                        p.EnableRaisingEvents = true;
                     }
                 }
             }
@@ -3068,7 +3041,7 @@ namespace ReBloxLauncher
         {
             if (IsAdministrator())
             {
-                string[] urls = new string[] { "reblox.zip", "www.reblox.zip", "api.reblox.zip", "assetgame.reblox.zip", "auth.reblox.zip", "assetdelivery.reblox.zip", "develop.reblox.zip", "clientsettings.api.reblox.zip", "gamepersistence.reblox.zip", "avatar.reblox.zip", "thumbnails.reblox.zip", "groups.reblox.zip", "clientsettingscdn.reblox.zip", "catalog.reblox.zip", "apis.reblox.zip", "games.reblox.zip", "friends.reblox.zip", "economy.reblox.zip", "badges.reblox.zip", "users.reblox.zip", "locale.reblox.zip", "versioncompatibility.api.reblox.zip", "data.reblox.zip", "abtesting.reblox.zip", "inventory.reblox.zip", "premiumfeatures.reblox.zip", "chat.reblox.zip", "gameinternationalization.reblox.zip", "publish.reblox.zip", "translationroles.reblox.zip", "voice.reblox.zip", "ecsv2.reblox.zip", "ephemeralcounters.api.reblox.zip", "gametest.reblox.zip", "gameinstances.api.reblox.zip", "games.api.reblox.zip", "textfilter.reblox.zip" };
+                string[] urls = new string[] { "reblox.zip", "www.reblox.zip", "api.reblox.zip", "assetgame.reblox.zip", "auth.reblox.zip", "assetdelivery.reblox.zip", "develop.reblox.zip", "clientsettings.api.reblox.zip", "gamepersistence.reblox.zip", "avatar.reblox.zip", "thumbnails.reblox.zip", "groups.reblox.zip", "clientsettingscdn.reblox.zip", "catalog.reblox.zip", "apis.reblox.zip", "games.reblox.zip", "friends.reblox.zip", "economy.reblox.zip", "badges.reblox.zip", "users.reblox.zip", "locale.reblox.zip", "versioncompatibility.api.reblox.zip", "data.reblox.zip", "abtesting.reblox.zip", "inventory.reblox.zip", "premiumfeatures.reblox.zip", "chat.reblox.zip", "gameinternationalization.reblox.zip", "publish.reblox.zip", "translationroles.reblox.zip", "voice.reblox.zip", "ecsv2.reblox.zip", "ephemeralcounters.api.reblox.zip", "gametest.reblox.zip", "gameinstances.api.reblox.zip", "games.api.reblox.zip", "textfilter.reblox.zip", "points.reblox.zip" };
                 string[] hosts = File.ReadAllLines(@"C:\Windows\System32\drivers\etc\hosts");
 
                 List<string> neededEdits = new List<string>();
@@ -3599,14 +3572,14 @@ namespace ReBloxLauncher
                             {
                                 if (limitServersByLauncherVersion == false || (limitServersByLauncherVersion == true && Properties.Settings.Default.version == responsesplit[3]) || (Properties.Settings.Default.SavedServers != null && Properties.Settings.Default.SavedServers.Contains(ServerEp.Address.ToString())))
                                 {
-                                        ListViewItem item = null;
-                                        listView1.Invoke(new Action(() => { item = listView1.Items.Add(responsesplit[6]); }));
-                                        item.SubItems.Add(responsesplit[1]);
-                                        item.SubItems.Add(responsesplit[2]);
-                                        item.SubItems.Add(responsesplit[3]);
-                                        item.SubItems.Add(rtt < 0 ? "-" : (rtt == 0 ? "<1 ms" : rtt + " ms"));
-                                        item.SubItems.Add(responsesplit[4]);
-                                        item.SubItems.Add(ServerEp.Address.ToString());
+                                    ListViewItem item = null;
+                                    listView1.Invoke(new Action(() => { item = listView1.Items.Add(responsesplit[6]); }));
+                                    item.SubItems.Add(responsesplit[1]);
+                                    item.SubItems.Add(responsesplit[2]);
+                                    item.SubItems.Add(responsesplit[3]);
+                                    item.SubItems.Add(rtt < 0 ? "-" : (rtt == 0 ? "<1 ms" : rtt + " ms"));
+                                    item.SubItems.Add(responsesplit[4]);
+                                    item.SubItems.Add(ServerEp.Address.ToString());
                                 }
                             }
                         }
@@ -3629,9 +3602,9 @@ namespace ReBloxLauncher
             catch (Exception e)
             {
                 TelemetryHandler.LogText(2, "Something went wrong while looking for servers! " + e, "ServerList");
+                FadeOutControl(label35, tabPage7.BackColor);
+                searchingNetwork = false;
             }
-
-
         }
 
         /*public void SearchNetworks(bool limitServersByLauncherVersion = false)
@@ -3651,13 +3624,14 @@ namespace ReBloxLauncher
 
         private void button1_Click(object sender, EventArgs e)
         {
+            
             if ((caInstalled == true && CARequired2018 == true) || CARequired2018 == false)
             {
                 if (listBox1.SelectedIndex != -1 && launchingClient == false)
                 {
                     if (guestMode == true && guestAvatar != "" || guestMode == false)
                     {
-                        
+                        if (!TryBeginLaunch()) return;
                         isJoiningOrStudio = true;
                         string client = listBox1.GetItemText(listBox1.SelectedItem);
                         if (Control.ModifierKeys == Keys.Shift)
@@ -4026,6 +4000,10 @@ namespace ReBloxLauncher
                                             await FadeStatusAfter(statusVersion);
                                         }
                                     }
+                                    finally
+                                    {
+                                        EndLaunch();
+                                    }
                                 });
                                 thread.Start();
                             }
@@ -4356,6 +4334,10 @@ namespace ReBloxLauncher
                                         await FadeStatusAfter(statusVersion);
                                     }
                                 }
+                                finally
+                                {
+                                    EndLaunch();
+                                }
                             });
                             thread.Start();
                         }
@@ -4427,8 +4409,9 @@ namespace ReBloxLauncher
 
         private async void Roblox_Exited(object sender, EventArgs e)
         {
-            (sender as Process).Dispose();
-            clientProcesses.Remove(sender as Process);
+            Process exited = (Process)sender;
+            clientProcesses.Remove(exited);
+            exited.Dispose();
             if (exitingClient == false && launchingClient == false)
             {
                 if (clientProcesses.Count < 1)
@@ -4521,6 +4504,14 @@ namespace ReBloxLauncher
             if (old != img) old?.Dispose();
         }
 
+        private string ImagePath(int number) =>
+            datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + number + ".png";
+
+        private int NextImage(int current)
+        {
+            int i = usableImages.FindIndex(n => n > current);
+            return i >= 0 ? usableImages[i] : usableImages[0];
+        }
         private async void listBox1_SelectedIndexChanged(object sender, EventArgs e)
         {
             try
@@ -4551,34 +4542,32 @@ namespace ReBloxLauncher
                                     });
                                 }
                             }
+                            usableImages.Clear();
                             if (Directory.Exists(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images"))
                             {
-                                string[] images = Directory.GetFiles(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images");
-                                if (images.Length > 0)
+                                string imageDir = datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images";
+
+                                foreach (string path in Directory.GetFiles(imageDir, "*.png"))
                                 {
-                                    int randomchoose = RandomNumber(1, images.Length + 1);
-                                    currentImage = randomchoose;
-                                    Size sizecheck = ImageUtils.GetDimensions(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + currentImage + ".png");
-                                    if (sizecheck.Width > 4000 && sizecheck.Height > 4000)
+                                    if (!int.TryParse(Path.GetFileNameWithoutExtension(path), out int number)) continue;
+
+                                    Size size = ImageUtils.GetDimensions(path);
+                                    if (size.Width > 4000 || size.Height > 4000)
                                     {
-                                        dirtyImageMain = true;
-                                        do
-                                        {
-                                            TelemetryHandler.LogText(0, "Skipping " + currentImage + ".png, illegal size!", "Launcher");
-                                            currentImage++;
-                                            if (File.Exists(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + currentImage + ".png") == false) currentImage = 1;
-                                            sizecheck = ImageUtils.GetDimensions(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + currentImage + ".png");
-                                            if (sizecheck.Width <= 4000 && sizecheck.Height <= 4000)
-                                            {
-                                                dirtyImageMain = false;
-                                            }
-                                        } while (dirtyImageMain);
+                                        TelemetryHandler.LogText(0, "Skipping " + number + ".png, illegal size!", "Launcher");
+                                        continue;
                                     }
+                                    usableImages.Add(number);
+                                }
+                                usableImages.Sort();
+                                if (usableImages.Count > 0)
+                                {
+                                    currentImage = usableImages[RandomNumber(0, usableImages.Count)];
+
                                     if (useNewImageFadeForClients == false)
                                     {
                                         pictureBox1.Visible = true;
-                                        SetImageSafe(pictureBox1, Image.FromFile(images[randomchoose - 1]));
-
+                                        SetImageSafe(pictureBox1, Image.FromFile(Path.Combine(imageDir, currentImage + ".png")));
                                     }
                                     else
                                     {
@@ -4598,11 +4587,12 @@ namespace ReBloxLauncher
                             }
                             if (useNewImageFadeForClients)
                             {
-                                if (panel7.Visible)
+                                fadeImageTimer.Stop();
+                                ResetPanelFade();
+
+                                if (usableImages.Count > 1)
                                 {
-                                    fadeImageTimer.Stop();
                                     fadeImageTimer.Interval = 5000;
-                                    ResetPanelFade();
                                     fadeImageTimer.Start();
                                 }
                             }
@@ -5386,6 +5376,7 @@ namespace ReBloxLauncher
                     if (guestMode == true && guestAvatar != "" || guestMode == false)
                     {
                         isJoiningOrStudio = true;
+                        if (!TryBeginLaunch()) return;
                         Task thread = new Task(async () =>
                         {
                             try
@@ -6151,6 +6142,10 @@ namespace ReBloxLauncher
                                     await FadeStatusAfter(statusVersion);
                                 }
                             }
+                            finally
+                            {
+                                EndLaunch();
+                            }
                         });
                         thread.Start();
                     }
@@ -6275,6 +6270,7 @@ namespace ReBloxLauncher
 
         private void button2_Click(object sender, EventArgs e)
         {
+            
             if ((CARequired == true && caInstalled == true && RCCService == true) || (CARequired2018 == true && caInstalled == true) || (CARequired2018 == false && CARequired == false))
             {
                 if (RCCService == false || requiresSOAP == false || (RCCService == true && requiresSOAP == true && Properties.Settings.Default.SOAPCom == true))
@@ -6290,6 +6286,7 @@ namespace ReBloxLauncher
                         {
                             if (ServerUtils.checkPortUdp(int.Parse(textBox2.Text)) == false)
                             {
+                                if (!TryBeginLaunch()) return;
                                 string selectedVersion = listBox1.GetItemText(listBox1.SelectedItem);
                                 isJoiningOrStudio = false;
                                 Task thread = new Task(async () =>
@@ -7042,7 +7039,7 @@ namespace ReBloxLauncher
                                                                                 long v = ShowStatus("Starting RCCService...");
                                                                                 if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                                 {
-                                                                                    if (ServerUtils.isSOAPReady())
+                                                                                    if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                                     {
                                                                                         SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                                     }
@@ -7071,7 +7068,7 @@ namespace ReBloxLauncher
                                                                             long v = ShowStatus("Starting RCCService...");
                                                                             if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                             {
-                                                                                if (ServerUtils.isSOAPReady())
+                                                                                if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                                 {
                                                                                     SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                                 }
@@ -7225,7 +7222,7 @@ namespace ReBloxLauncher
                                                                         long v = ShowStatus("Starting RCCService...");
                                                                         if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                         {
-                                                                            if (ServerUtils.isSOAPReady())
+                                                                            if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                             {
                                                                                 SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                             }
@@ -7253,7 +7250,7 @@ namespace ReBloxLauncher
                                                                     long v = ShowStatus("Starting RCCService...");
                                                                     if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                     {
-                                                                        if (ServerUtils.isSOAPReady())
+                                                                        if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                         {
                                                                             SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                         }
@@ -7386,7 +7383,7 @@ namespace ReBloxLauncher
                                                                             long v = ShowStatus("Starting RCCService...");
                                                                             if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                             {
-                                                                                if (ServerUtils.isSOAPReady())
+                                                                                if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                                 {
                                                                                     SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                                 }
@@ -7415,7 +7412,7 @@ namespace ReBloxLauncher
                                                                         long v = ShowStatus("Starting RCCService...");
                                                                         if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                         {
-                                                                            if (ServerUtils.isSOAPReady())
+                                                                            if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                             {
                                                                                 SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                             }
@@ -7568,7 +7565,7 @@ namespace ReBloxLauncher
                                                                     long v = ShowStatus("Starting RCCService...");
                                                                     if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                     {
-                                                                        if (ServerUtils.isSOAPReady())
+                                                                        if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                         {
                                                                             SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                         }
@@ -7597,7 +7594,7 @@ namespace ReBloxLauncher
                                                                 long v = ShowStatus("Starting RCCService...");
                                                                 if (Properties.Settings.Default.SOAPCom && requiresSOAP == true)
                                                                 {
-                                                                    if (ServerUtils.isSOAPReady())
+                                                                    if (await ServerUtils.WaitForSOAPAsync(roblox))
                                                                     {
                                                                         SOAP.Execute(64989, "Test", new Classes.Script("Execute", File.ReadAllText(datafolder + @"\clients\" + hostVersion + @"\RCCService\gametemplate.txt").Replace("{port}", textBox2.Text).Replace("{auth}", (!CheckFlag(hostVersion, "DisableRCCAuth")).ToString().ToLower()) + "\r\nstart(" + placeid + "," + textBox2.Text + ", \"http://www.reblox.zip\")", new List<Classes.LuaValueNew>(), "Test"), "reblox.zip", "127.0.0.1", false);
                                                                     }
@@ -8296,6 +8293,10 @@ namespace ReBloxLauncher
                                             await FadeStatusAfter(statusVersion);
                                         }
                                     }
+                                    finally
+                                    {
+                                        EndLaunch();
+                                    }
                                 });
                                 thread.Start();
                             }
@@ -8400,16 +8401,19 @@ namespace ReBloxLauncher
                     Properties.Settings.Default.ROBLOSECURITY = Convert.ToBase64String(securityKey);
                     Properties.Settings.Default.Save();
                     MessageBox.Show(checkResult == (true, 1) ? "Your ROBLOSECURITY is hidden by default, however you can show your ROBLOSECURITY by clicking on the \"Show\" button. Please be careful with your ROBLOSECURITY! Otherwise, your ROBLOSECURITY is saved and has been successfully validated!" : "Your ROBLOSECURITY is hidden by default, however you can show your ROBLOSECURITY by clicking on the \"Show\" button. Please be careful with your ROBLOSECURITY! Otherwise, your ROBLOSECURITY is saved.", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    button35.Visible = false;
                 }
                 else if (checkResult == (false, 0))
                 {
                     MessageBox.Show("A valid ROBLOSECURITY is required!", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     textBox3.Text = string.Empty;
+                    button35.Visible = false;
                 }
                 else if (checkResult == (false, 1))
                 {
                     MessageBox.Show("This doesn't appear to be a valid Roblox account, please try again or use a different account.", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     textBox3.Text = string.Empty;
+                    button35.Visible = false;
                 }
                 else
                 {
@@ -8645,7 +8649,7 @@ namespace ReBloxLauncher
                     if (clientsfound == false)
                     {
                         label46.Location = new Point(6, 209);
-                        label29.Visible = false; 
+                        label29.Visible = false;
                     }
                 }
 
@@ -9038,7 +9042,8 @@ namespace ReBloxLauncher
                 }
                 else
                 {
-                    if (useNewImageFadeForClients && fadeImageTimer.Enabled == false) fadeImageTimer.Start();
+                    if (useNewImageFadeForClients && usableImages.Count > 1 && !fadeImageTimer.Enabled)
+                        fadeImageTimer.Start();
                 }
                 if (Properties.Settings.Default.DiscordRPC)
                 {
@@ -9456,19 +9461,17 @@ namespace ReBloxLauncher
 
         private void timer1_Tick(object sender, EventArgs e)
         {
+            if (listBox1.SelectedIndex < 0 || usableImages.Count == 0) return;
+
             try
             {
-                if (File.Exists(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + currentImage + ".png") == false) currentImage = 1;
-                if (File.Exists(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + currentImage + ".png"))
-                {
-                    SetImageSafe(pictureBox1, Image.FromFile(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + currentImage + ".png"));
-                    currentImage++;
-                }
-
+                int next = NextImage(currentImage);
+                SetImageSafe(pictureBox1, Image.FromFile(ImagePath(next)));
+                currentImage = next;
             }
-            catch
+            catch (Exception ex)
             {
-
+                TelemetryHandler.LogText(1, "Failed to load slideshow image: " + ex.Message, "Launcher");
             }
         }
 
@@ -9809,7 +9812,9 @@ namespace ReBloxLauncher
             }
             else
             {
-                Process.Start(new WebClient().DownloadString(updateurl + "/updatelink.txt"));
+                string link = new WebClient().DownloadString(updateurl + "/updatelink.txt").Trim();
+                if (Uri.TryCreate(link, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp))
+                    Process.Start(u.AbsoluteUri);
             }
         }
 
@@ -9884,6 +9889,7 @@ namespace ReBloxLauncher
                 if (guestMode == true && guestAvatar != "" || guestMode == false)
                 {
                     isJoiningOrStudio = true;
+                    if (!TryBeginLaunch()) return;
                     Task thread = new Task(async () =>
                     {
                         try
@@ -10672,6 +10678,10 @@ namespace ReBloxLauncher
                                 await FadeStatusAfter(statusVersion);
                             }
                         }
+                        finally
+                        {
+                            EndLaunch();
+                        }
                     });
                     thread.Start();
                 }
@@ -10968,37 +10978,26 @@ namespace ReBloxLauncher
         }
         private void fadeImageTimer_Tick(object sender, EventArgs e)
         {
-            if (starting == false)
+            if (starting || listBox1.SelectedIndex < 0 || usableImages.Count == 0) return;
+
+            try
             {
-                if (listBox1.SelectedIndex > -1)
-                {
-                    fadeImageNumber = currentImage + 1;
-                    if (File.Exists(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + fadeImageNumber + ".png") == false) fadeImageNumber = 1;
-                    Size sizecheck = ImageUtils.GetDimensions(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + fadeImageNumber + ".png");
-                    if (sizecheck.Width > 4000 || sizecheck.Height > 4000)
-                    {
-                        dirtyImage = true;
-                        do
-                        {
-                            TelemetryHandler.LogText(1, "Skipping " + fadeImageNumber + ".png, illegal size!", "Launcher");
-                            fadeImageNumber++;
-                            if (File.Exists(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + fadeImageNumber + ".png") == false) fadeImageNumber = 1;
-                            sizecheck = ImageUtils.GetDimensions(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + fadeImageNumber + ".png");
-                            if (sizecheck.Width <= 4000 && sizecheck.Height <= 4000)
-                            {
-                                dirtyImage = false;
-                            }
-                        } while (dirtyImage);
-                    }
-                    crossFadeTimer.Stop();
-                    imageToFade?.Dispose();
-                    imageToFade = LoadScaled(datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\" + fadeImageNumber + ".png", panel7.Size);
-                    opacity = 0.0F;
-                    fadeImage = true;
-                    crossfadeStart = DateTime.UtcNow;
-                    crossFadeTimer.Start();
-                    fadeImageTimer.Interval = 7000;
-                }
+                int next = NextImage(currentImage);
+                Bitmap loaded = LoadScaled(ImagePath(next), panel7.Size);
+
+                crossFadeTimer.Stop();
+                imageToFade?.Dispose();
+                imageToFade = loaded;
+                fadeImageNumber = next;
+                opacity = 0.0F;
+                fadeImage = true;
+                crossfadeStart = DateTime.UtcNow;
+                crossFadeTimer.Start();
+                fadeImageTimer.Interval = 7000;
+            }
+            catch (Exception ex)
+            {
+                TelemetryHandler.LogText(1, "Failed to load fade image: " + ex.Message, "Launcher");
             }
         }
 
@@ -11020,10 +11019,9 @@ namespace ReBloxLauncher
 
             if (imageFromFade == null)
             {
-                string folder = datafolder + @"\clients\" + listBox1.GetItemText(listBox1.SelectedItem) + @"\images\";
-                string path = folder + currentImage + ".png";
-                if (!File.Exists(path)) path = folder + "1.png";
-                imageFromFade = LoadScaled(path, panel7.Size);
+                if (usableImages.Count == 0) return;
+                int number = usableImages.Contains(currentImage) ? currentImage : usableImages[0];
+                imageFromFade = LoadScaled(ImagePath(number), panel7.Size);
             }
             e.Graphics.DrawImageUnscaled(imageFromFade, 0, 0);
 
@@ -11522,7 +11520,7 @@ namespace ReBloxLauncher
                         {
                             if (Properties.Settings.Default.avatarR15)
                             {
-                                if (guestMode == false && Properties.Settings.Default.AccountOver13) ps1.Arguments = @"index.js --syncROBLOSECURITYfromLauncher -username=" + Uri.EscapeDataString(guestMode ? guestUsername : Properties.Settings.Default.username) + " -userid=" + (guestMode ? guestUserId : (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId)) + " " + (Properties.Settings.Default.EnableDataStore ? "" : "-disableDataStore ") + (Properties.Settings.Default.EnableBadges ? "" : "-disableBadges ") + (Properties.Settings.Default.EnableFollowing ? "" : "-disableFollowing ") + (Properties.Settings.Default.assetFromServer ? "-assetFromServer " : "") + (useOldSignature ? "-disableNewSignature " : "") + (useOldAssetFormat ? "-disableNewSignatureAsset " : "") + (Properties.Settings.Default.EnableFriendships ? "" : "-disableFriendships ") + (Properties.Settings.Default.EnableOwnedAssets ? "" : "-disableOwnedAssets ") + "-robux=" + Properties.Settings.Default.Robux + (guestMode ? "" : " --allowGetCurrentUser") + (Properties.Settings.Default.UploadFilesAllowed ? " --allowUploadingFiles" : "") + (Properties.Settings.Default.EnableDataPersistence ? "" : " -disableDataPersistence") + (Properties.Settings.Default.RBDFPath != "default.rbdf" && Properties.Settings.Default.RBDFPath != "" ? " -rbdf=" + Uri.EscapeDataString(Properties.Settings.Default.RBDFPath) : "") + (Properties.Settings.Default.NewAssetSystem ? " --syncAssetPacksfromLauncher -version=2016L" : "") +(tcpAuthDisabled == true ? " --insecure" : "") + " --renderAvatar";
+                                if (guestMode == false && Properties.Settings.Default.AccountOver13) ps1.Arguments = @"index.js --syncROBLOSECURITYfromLauncher -username=" + Uri.EscapeDataString(guestMode ? guestUsername : Properties.Settings.Default.username) + " -userid=" + (guestMode ? guestUserId : (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId)) + " " + (Properties.Settings.Default.EnableDataStore ? "" : "-disableDataStore ") + (Properties.Settings.Default.EnableBadges ? "" : "-disableBadges ") + (Properties.Settings.Default.EnableFollowing ? "" : "-disableFollowing ") + (Properties.Settings.Default.assetFromServer ? "-assetFromServer " : "") + (useOldSignature ? "-disableNewSignature " : "") + (useOldAssetFormat ? "-disableNewSignatureAsset " : "") + (Properties.Settings.Default.EnableFriendships ? "" : "-disableFriendships ") + (Properties.Settings.Default.EnableOwnedAssets ? "" : "-disableOwnedAssets ") + "-robux=" + Properties.Settings.Default.Robux + (guestMode ? "" : " --allowGetCurrentUser") + (Properties.Settings.Default.UploadFilesAllowed ? " --allowUploadingFiles" : "") + (Properties.Settings.Default.EnableDataPersistence ? "" : " -disableDataPersistence") + (Properties.Settings.Default.RBDFPath != "default.rbdf" && Properties.Settings.Default.RBDFPath != "" ? " -rbdf=" + Uri.EscapeDataString(Properties.Settings.Default.RBDFPath) : "") + (Properties.Settings.Default.NewAssetSystem ? " --syncAssetPacksfromLauncher -version=2016L" : "") + (tcpAuthDisabled == true ? " --insecure" : "") + " --renderAvatar";
                                 else ps1.Arguments = @"index.js --syncROBLOSECURITYfromLauncher -username=" + Uri.EscapeDataString(guestMode ? guestUsername : Properties.Settings.Default.username) + " -userid=" + (guestMode ? guestUserId : (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId)) + " -accountUnder13 " + (Properties.Settings.Default.EnableDataStore ? "" : "-disableDataStore ") + (Properties.Settings.Default.EnableBadges ? "" : "-disableBadges ") + (Properties.Settings.Default.EnableFollowing ? "" : "-disableFollowing ") + (Properties.Settings.Default.assetFromServer ? "-assetFromServer " : "") + (useOldSignature ? "-disableNewSignature " : "") + (useOldAssetFormat ? "-disableNewSignatureAsset " : "") + (Properties.Settings.Default.EnableFriendships ? "" : "-disableFriendships ") + (Properties.Settings.Default.EnableOwnedAssets ? "" : "-disableOwnedAssets ") + "-robux=" + Properties.Settings.Default.Robux + (guestMode ? "" : " --allowGetCurrentUser") + (Properties.Settings.Default.UploadFilesAllowed ? " --allowUploadingFiles" : "") + (Properties.Settings.Default.EnableDataPersistence ? "" : " -disableDataPersistence") + (Properties.Settings.Default.RBDFPath != "default.rbdf" && Properties.Settings.Default.RBDFPath != "" ? " -rbdf=" + Uri.EscapeDataString(Properties.Settings.Default.RBDFPath) : "") + (Properties.Settings.Default.NewAssetSystem ? " --syncAssetPacksfromLauncher -version=2016L" : "") + " --renderAvatar";
                             }
                             else if (guestMode == false && Properties.Settings.Default.AccountOver13) ps1.Arguments = @"index.js --syncROBLOSECURITYfromLauncher -username=" + Uri.EscapeDataString(guestMode ? guestUsername : Properties.Settings.Default.username) + " -userid=" + (guestMode ? guestUserId : (Properties.Settings.Default.LongUserIdExperiment ? Properties.Settings.Default.UserIdLong : Properties.Settings.Default.UserId)) + " " + (Properties.Settings.Default.EnableDataStore ? "" : "-disableDataStore ") + (Properties.Settings.Default.EnableBadges ? "" : "-disableBadges ") + (Properties.Settings.Default.EnableFollowing ? "" : "-disableFollowing ") + (Properties.Settings.Default.assetFromServer ? "-assetFromServer " : "") + (useOldSignature ? "-disableNewSignature " : "") + (useOldAssetFormat ? "-disableNewSignatureAsset " : "") + (Properties.Settings.Default.EnableFriendships ? "" : "-disableFriendships ") + (Properties.Settings.Default.EnableOwnedAssets ? "" : "-disableOwnedAssets ") + "-robux=" + Properties.Settings.Default.Robux + (guestMode ? "" : " --allowGetCurrentUser") + (Properties.Settings.Default.UploadFilesAllowed ? " --allowUploadingFiles" : "") + (Properties.Settings.Default.EnableDataPersistence ? "" : " -disableDataPersistence") + (Properties.Settings.Default.RBDFPath != "default.rbdf" && Properties.Settings.Default.RBDFPath != "" ? " -rbdf=" + Uri.EscapeDataString(Properties.Settings.Default.RBDFPath) : "") + (Properties.Settings.Default.NewAssetSystem ? " --syncAssetPacksfromLauncher -version=2016L" : "") + (tcpAuthDisabled == true ? " --insecure" : "") + " --launcher" + " --renderAvatar";
@@ -11677,7 +11675,7 @@ namespace ReBloxLauncher
                 }
             }
             Properties.Settings.Default.Save();
-            await FadeStatusAfter(statusVersion);  
+            await FadeStatusAfter(statusVersion);
         }
 
         private void checkBox20_CheckedChanged(object sender, EventArgs e)
@@ -12456,6 +12454,167 @@ namespace ReBloxLauncher
         private void checkBox26_CheckedChanged(object sender, EventArgs e)
         {
             checkBox29.Enabled = checkBox26.Checked;
+        }
+
+        private sealed class ProcessTracker
+        {
+            private readonly object gate = new object();
+            private readonly List<Process> list = new List<Process>();
+
+            public int Count
+            {
+                get { lock (gate) return list.Count; }
+            }
+
+            public void Add(Process p)
+            {
+                lock (gate) list.Add(p);
+            }
+
+            public void Remove(Process p)
+            {
+                lock (gate) list.Remove(p);
+            }
+
+            public bool TryAddChild(Process child, int parentId)
+            {
+                lock (gate)
+                {
+                    if (list.Any(p => p.Id == child.Id)) return false;
+                    if (!list.Any(p => p.Id == parentId)) return false;
+                    list.Add(child);
+                    return true;
+                }
+            }
+        }
+
+        private void textBox3_Leave(object sender, EventArgs e)
+        {
+            if (textBox3.Text != "")
+            {
+                if (!TryBeginSave()) return;
+                if (internetConnected)
+                {
+                    (bool, int) checkResult = isROBLOSECURITYValid(textBox3.Text);
+                    if (checkResult == (true, 0) || checkResult == (true, 1))
+                    {
+                        byte[] securityKey;
+                        using (MemoryStream stream = new MemoryStream())
+                        {
+                            byte[] key = Convert.FromBase64String(Properties.Settings.Default.Key);
+                            byte[] newKey = new byte[16];
+                            if (key[0] == 0x23 && key[1] == 0xDE)
+                            {
+                                Array.Copy(key, 3, newKey, 0, 16);
+                            }
+                            else
+                            {
+                                Array.Copy(key, 0, newKey, 0, 16);
+                            }
+                            byte[] finalKey = newKey.Reverse().ToArray();
+                            ServerUtils.EncryptDataToStream(ServerUtils.GzipCompress(Encoding.UTF8.GetBytes(textBox3.Text)), finalKey, DataProtectionScope.CurrentUser, stream);
+                            securityKey = stream.ToArray();
+                        }
+                        Properties.Settings.Default.ROBLOSECURITY = Convert.ToBase64String(securityKey);
+                        Properties.Settings.Default.Save();
+                        button35.Visible = false;
+                        MessageBox.Show(checkResult == (true, 1) ? "Your ROBLOSECURITY is hidden by default, however you can show your ROBLOSECURITY by clicking on the \"Show\" button. Please be careful with your ROBLOSECURITY! Otherwise, your ROBLOSECURITY is saved and has been successfully validated!" : "Your ROBLOSECURITY is hidden by default, however you can show your ROBLOSECURITY by clicking on the \"Show\" button. Please be careful with your ROBLOSECURITY! Otherwise, your ROBLOSECURITY is saved.", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    else if (checkResult == (false, 0))
+                    {
+                        MessageBox.Show("A valid ROBLOSECURITY is required!", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        textBox3.Text = string.Empty;
+                        button35.Visible = false;
+                    }
+                    else if (checkResult == (false, 1))
+                    {
+                        MessageBox.Show("This doesn't appear to be a valid Roblox account, please try again or use a different account.", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        textBox3.Text = string.Empty;
+                        button35.Visible = false;
+                    }
+                    else
+                    {
+                        TelemetryHandler.LogText(1, "Unknown result: " + checkResult.ToString(), "Launcher");
+                    }
+                }
+                EndSave();
+            }
+            else
+            {
+                Properties.Settings.Default.ROBLOSECURITY = "";
+                Properties.Settings.Default.Save();
+            }
+        }
+
+        private void textBox3_TextChanged(object sender, EventArgs e)
+        {
+            if (starting == false)
+            {
+                button35.Visible = true;
+            }
+        }
+
+        private void textBox3_Enter(object sender, EventArgs e)
+        {
+            //oldROBLO = textBox3.Text;
+        }
+
+        private void button35_Click(object sender, EventArgs e)
+        {
+            if (textBox3.Text != "")
+            {
+                if (!TryBeginSave()) return;
+                if (internetConnected)
+                {
+                    (bool, int) checkResult = isROBLOSECURITYValid(textBox3.Text);
+                    if (checkResult == (true, 0) || checkResult == (true, 1))
+                    {
+                        byte[] securityKey;
+                        using (MemoryStream stream = new MemoryStream())
+                        {
+                            byte[] key = Convert.FromBase64String(Properties.Settings.Default.Key);
+                            byte[] newKey = new byte[16];
+                            if (key[0] == 0x23 && key[1] == 0xDE)
+                            {
+                                Array.Copy(key, 3, newKey, 0, 16);
+                            }
+                            else
+                            {
+                                Array.Copy(key, 0, newKey, 0, 16);
+                            }
+                            byte[] finalKey = newKey.Reverse().ToArray();
+                            ServerUtils.EncryptDataToStream(ServerUtils.GzipCompress(Encoding.UTF8.GetBytes(textBox3.Text)), finalKey, DataProtectionScope.CurrentUser, stream);
+                            securityKey = stream.ToArray();
+                        }
+                        Properties.Settings.Default.ROBLOSECURITY = Convert.ToBase64String(securityKey);
+                        Properties.Settings.Default.Save();
+                        button35.Visible = false;
+                        MessageBox.Show(checkResult == (true, 1) ? "Your ROBLOSECURITY is hidden by default, however you can show your ROBLOSECURITY by clicking on the \"Show\" button. Please be careful with your ROBLOSECURITY! Otherwise, your ROBLOSECURITY is saved and has been successfully validated!" : "Your ROBLOSECURITY is hidden by default, however you can show your ROBLOSECURITY by clicking on the \"Show\" button. Please be careful with your ROBLOSECURITY! Otherwise, your ROBLOSECURITY is saved.", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    else if (checkResult == (false, 0))
+                    {
+                        MessageBox.Show("A valid ROBLOSECURITY is required!", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        textBox3.Text = string.Empty;
+                        button35.Visible = false;
+                    }
+                    else if (checkResult == (false, 1))
+                    {
+                        MessageBox.Show("This doesn't appear to be a valid Roblox account, please try again or use a different account.", aprilFools ? "Sodikm Premium" : "ReLive", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        textBox3.Text = string.Empty;
+                        button35.Visible = false;
+                    }
+                    else
+                    {
+                        TelemetryHandler.LogText(1, "Unknown result: " + checkResult.ToString(), "Launcher");
+                    }
+                }
+                EndSave();
+            }
+            else
+            {
+                Properties.Settings.Default.ROBLOSECURITY = "";
+                Properties.Settings.Default.Save();
+            }
         }
     }
 }

@@ -70,6 +70,7 @@
             this.button20 = new System.Windows.Forms.Button();
             this.SecurityPage = new System.Windows.Forms.Panel();
             this.label38 = new System.Windows.Forms.Label();
+            this.button35 = new System.Windows.Forms.Button();
             this.checkBox1 = new System.Windows.Forms.CheckBox();
             this.label7 = new System.Windows.Forms.Label();
             this.textBox3 = new System.Windows.Forms.TextBox();
@@ -731,6 +732,7 @@
             // 
             this.SecurityPage.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(45)))), ((int)(((byte)(45)))), ((int)(((byte)(45)))));
             this.SecurityPage.Controls.Add(this.label38);
+            this.SecurityPage.Controls.Add(this.button35);
             this.SecurityPage.Controls.Add(this.checkBox1);
             this.SecurityPage.Controls.Add(this.label7);
             this.SecurityPage.Controls.Add(this.textBox3);
@@ -754,6 +756,19 @@
             this.label38.TabIndex = 30;
             this.label38.Text = "Security";
             this.label38.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+            // 
+            // button35
+            // 
+            this.button35.BackColor = System.Drawing.Color.White;
+            this.button35.ForeColor = System.Drawing.Color.Black;
+            this.button35.Location = new System.Drawing.Point(448, 98);
+            this.button35.Name = "button35";
+            this.button35.Size = new System.Drawing.Size(62, 26);
+            this.button35.TabIndex = 32;
+            this.button35.Text = "Apply";
+            this.button35.UseVisualStyleBackColor = false;
+            this.button35.Visible = false;
+            this.button35.Click += new System.EventHandler(this.button35_Click);
             // 
             // checkBox1
             // 
@@ -788,7 +803,10 @@
             this.textBox3.Size = new System.Drawing.Size(288, 20);
             this.textBox3.TabIndex = 3;
             this.toolTip1.SetToolTip(this.textBox3, "Remember to hit enter (Return) to save your ROBLOSECURITY!");
+            this.textBox3.TextChanged += new System.EventHandler(this.textBox3_TextChanged);
+            this.textBox3.Enter += new System.EventHandler(this.textBox3_Enter);
             this.textBox3.KeyDown += new System.Windows.Forms.KeyEventHandler(this.textBox3_KeyDown);
+            this.textBox3.Leave += new System.EventHandler(this.textBox3_Leave);
             // 
             // checkBox13
             // 
@@ -2750,6 +2768,7 @@
         private System.Windows.Forms.Button button32;
         private System.Windows.Forms.CheckBox checkBox26;
         private System.Windows.Forms.Button button34;
+        private System.Windows.Forms.Button button35;
         private System.Windows.Forms.Button button33;
         private System.Windows.Forms.CheckBox checkBox27;
         private System.Windows.Forms.Label label46;
